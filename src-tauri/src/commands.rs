@@ -942,6 +942,167 @@ pub async fn explain_conflict(path: String, file: String) -> AppResult<String> {
 }
 
 /* ========================================================================== */
+/* Auto commit messages — the local model                                      */
+/* ========================================================================== */
+
+use crate::local_ai::{describe, install, server};
+use tauri::ipc::Channel;
+
+/// Whether the model is installed, switched on, and how much is left to
+/// download.
+#[tauri::command]
+pub async fn local_ai_status() -> install::LocalAiStatus {
+    install::status()
+}
+
+/// Remember the person's yes or no. Off also stops the engine at once. On
+/// starts nothing: the model loads when Generate is clicked.
+#[tauri::command]
+pub async fn local_ai_set_enabled(enabled: bool) -> AppResult<()> {
+    install::write_choice(enabled)?;
+    if !enabled {
+        server::shutdown();
+    }
+    Ok(())
+}
+
+/// "Stop the model when it has been idle for …", in seconds (0 = only when
+/// GitEasy closes). The idle timer reads it on its next tick.
+#[tauri::command]
+pub async fn local_ai_set_idle(seconds: u64) -> AppResult<()> {
+    install::write_idle_seconds(seconds)
+}
+
+/// Download the engine (if missing) and `models` — the model Generate uses
+/// when none are named — streaming progress to Settings or the dialog.
+#[tauri::command]
+pub async fn local_ai_download(
+    models: Option<Vec<String>>,
+    on_event: Channel<install::DownloadProgress>,
+) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        install::download(&models.unwrap_or_default(), |progress| {
+            let _ = on_event.send(progress);
+        })
+    })
+    .await
+    .map_err(|e| {
+        AppError::new(ErrorKind::Unknown, "The download stopped unexpectedly.").with_detail(e.to_string())
+    })?
+}
+
+/// Pause the download; it resumes from the same byte next time.
+#[tauri::command]
+pub async fn local_ai_cancel_download() {
+    install::cancel_download();
+}
+
+/// Use `id` for Generate from now on. A running engine holds the old model,
+/// so it is stopped; the next Generate loads the new one.
+#[tauri::command]
+pub async fn local_ai_set_model(id: String) -> AppResult<()> {
+    install::set_active_model(&id)?;
+    server::shutdown();
+    Ok(())
+}
+
+/// Delete one downloaded model from disk.
+#[tauri::command]
+pub async fn local_ai_remove_model(id: String) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || install::remove_model(&id))
+        .await
+        .map_err(|e| {
+            AppError::new(ErrorKind::Unknown, "Could not remove the model.").with_detail(e.to_string())
+        })?
+}
+
+/// Delete the engine and every model from disk.
+#[tauri::command]
+pub async fn local_ai_remove() -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(install::remove)
+        .await
+        .map_err(|e| {
+            AppError::new(ErrorKind::Unknown, "Could not remove the model.").with_detail(e.to_string())
+        })?
+}
+
+/// Write the commit: one line per file, streamed to the dialog as each is
+/// written.
+#[tauri::command]
+pub async fn describe_changes(
+    path: String,
+    files: Vec<String>,
+    avoid: Vec<String>,
+    fresh: bool,
+    use_model: bool,
+    on_event: Channel<describe::DescribeEvent>,
+) -> AppResult<()> {
+    let repo = repo(&path)?;
+    let all = git::status::changed_files(&repo)?;
+
+    // Keep the order the dialog lists them in.
+    let mut chosen: Vec<ChangedFile> = Vec::new();
+    for wanted in &files {
+        if let Some(file) = all.iter().find(|f| &f.path == wanted) {
+            chosen.push(file.clone());
+        }
+    }
+    if chosen.is_empty() {
+        return Err(AppError::invalid("Tick at least one file to describe."));
+    }
+
+    // Switched off in the installer or in Settings means off here too.
+    let use_model = use_model && install::read_choice() != Some(false);
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let paths: Vec<String> = chosen.iter().map(|f| f.path.clone()).collect();
+        let mut patches = git::status::diffs_for(&repo, &paths);
+
+        let files = chosen
+            .into_iter()
+            .map(|file| {
+                // New, untracked files have no diff against HEAD; read them
+                // the way the Changes list does.
+                let patch = patches
+                    .remove(&file.path)
+                    .or_else(|| git::status::file_diff(&repo, &file.path).ok())
+                    .unwrap_or_default();
+                // The whole file as it now stands, for its brief. Skipped for
+                // deleted files and anything too large to be source code.
+                let content = std::fs::metadata(repo.join(&file.path))
+                    .ok()
+                    .filter(|meta| meta.is_file() && meta.len() <= 512 * 1024)
+                    .and_then(|_| std::fs::read_to_string(repo.join(&file.path)).ok());
+                describe::FileInput { file, patch, content }
+            })
+            .collect();
+
+        describe::run(
+            describe::Request {
+                files,
+                avoid,
+                fresh,
+                use_model,
+            },
+            |event| {
+                let _ = on_event.send(event);
+            },
+        );
+    })
+    .await
+    .map_err(|e| {
+        AppError::new(ErrorKind::Unknown, "Writing the descriptions stopped unexpectedly.")
+            .with_detail(e.to_string())
+    })
+}
+
+/// Stop writing — the dialog was closed or the person is typing their own.
+#[tauri::command]
+pub async fn cancel_describe() {
+    describe::cancel();
+}
+
+/* ========================================================================== */
 /* Settings                                                                    */
 /* ========================================================================== */
 
