@@ -13,6 +13,25 @@ src-tauri/gen
 # Local scratch work, not part of the product
 server
 
+# Commit-message model tooling. The scripts are committed; what they make or
+# download is not.
+#   .venv   the Python environment (4.7 GB): rebuild it from tools/commit-ai/README.md
+#   work    datasets, checkpoints, adapters and exported models (27 GB);
+#           the finished models and adapters are on Hugging Face
+#   colab   ZIPs handed to and from Google Colab, made by the scripts
+tools/commit-ai/.venv
+tools/commit-ai/work
+tools/commit-ai/colab/*.zip
+# Training data: the CommitPackFT cases and the lines Claude wrote for them.
+# Kept local (the repository is public) until it is decided whether to
+# publish them; teacher/PROMPT.md, the labelling instructions, is committed.
+tools/commit-ai/teacher/batches
+tools/commit-ai/teacher/labels
+
+# Python bytecode
+__pycache__/
+*.pyc
+
 # Editors and OS
 .DS_Store
 Thumbs.db
