@@ -41,9 +41,21 @@ jobs:
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             name: Linux
+          # Built on GitHub's own ARM runner, so the AppImage tools and the
+          # system libraries are native arm64 rather than cross-compiled.
+          - platform: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            name: Linux (ARM)
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             name: Windows
+          # Cross-compiled on the x64 runner, the way Tauri documents it: the
+          # runner has the MSVC ARM64 build tools. NSIS only, because the WiX
+          # toolset behind .msi cannot produce ARM64 installers.
+          - platform: windows-latest
+            target: aarch64-pc-windows-msvc
+            name: Windows (ARM)
+            bundles: --bundles nsis
 
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.platform }}
@@ -56,7 +68,7 @@ jobs:
       # 24.04 because it links against an older glibc, so the binary runs on
       # more distributions.
       - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: startsWith(matrix.platform, 'ubuntu-')
         run: |
           sudo apt-get update
           sudo apt-get install -y \
@@ -103,7 +115,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
-          args: --target ${{ matrix.target }}
+          args: --target ${{ matrix.target }} ${{ matrix.bundles }}
           tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
           releaseName: GitEasy __VERSION__
           releaseBody: |
@@ -111,9 +123,9 @@ jobs:
 
             | Platform | File |
             | -------- | ---- |
-            | Windows | `.exe` — the standard installer. `.msi` is for managed deployments. |
-            | macOS | `.dmg` — Apple silicon and Intel builds are listed separately. |
-            | Linux | `.AppImage` runs anywhere; `.deb` for Debian and Ubuntu. |
+            | Windows | `x64-setup.exe` — the standard installer, `.msi` for managed deployments. `arm64-setup.exe` for Windows on ARM. |
+            | macOS | `aarch64.dmg` for Apple silicon (M-series), `x64.dmg` for Intel. |
+            | Linux | `.AppImage` runs anywhere; `.deb` for Debian and Ubuntu, `.rpm` for Fedora. `amd64`/`x86_64` for PCs, `aarch64`/`arm64` for ARM. |
 
             GitEasy needs Git installed to do anything, and the GitHub CLI for the GitHub screens.
 
@@ -127,6 +139,81 @@ jobs:
                  GitEasy. -->
 
           # Published as a draft so the release can be read over before it goes
-          # public, and so all four matrix jobs can attach to the same one.
+          # public, and so all the matrix jobs can attach to the same one.
           releaseDraft: true
           prerelease: false
+
+  # The release page should list only what people install. The updater also
+  # needs the macOS `.app.tar.gz` bundles (Windows and Linux update from the
+  # installers themselves), so those move to one standing pre-release, tagged
+  # `updates`, and latest.json is rewritten to fetch them from there.
+  #
+  # latest.json itself must stay on this release: every installed copy looks
+  # for it at releases/latest/download/latest.json, and that address is built
+  # into the app. It is 2 KB.
+  tidy:
+    name: Keep only installers on the release page
+    needs: build
+    runs-on: ubuntu-22.04
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Move the update bundles
+        run: |
+          set -euo pipefail
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="v$(jq -r .version src-tauri/tauri.conf.json)"
+          fi
+          version="${tag#v}"
+          base="https://github.com/${GH_REPO}/releases/download"
+
+          work="$(mktemp -d)"
+          cd "$work"
+
+          # Everything on the release that is neither an installer nor latest.json.
+          gh release view "$tag" --json assets --jq '.assets[].name' > all.txt
+          grep -Ev '\.(exe|msi|dmg|AppImage|deb|rpm)$|^latest\.json$' all.txt > move.txt || true
+          if [ ! -s move.txt ]; then
+            echo "Nothing to move."
+            exit 0
+          fi
+          echo "Moving:"; cat move.txt
+
+          # The standing pre-release that holds every version's update bundles.
+          # A pre-release is never "latest", so it cannot hide latest.json.
+          if ! gh release view updates > /dev/null 2>&1; then
+            gh release create updates --prerelease --target main \
+              --title "Update files (not for download)" \
+              --notes "Files the in-app updater downloads. To install GitEasy, use the latest release instead."
+          fi
+
+          gh release download "$tag" --pattern latest.json
+          cp latest.json latest.original.json
+          while read -r name; do
+            gh release download "$tag" --pattern "$name"
+            # Versioned, so each release's bundles sit side by side.
+            new="${version}_${name}"
+            mv "$name" "$new"
+            gh release upload updates "$new" --clobber
+            jq --arg old "${base}/${tag}/${name}" --arg new "${base}/updates/${new}" \
+              '(.platforms[].url) |= (if . == $old then $new else . end)' \
+              latest.json > latest.next && mv latest.next latest.json
+          done < move.txt
+
+          # Every moved bundle must be downloadable where latest.json now points.
+          # (The installers stay on this release, which is still a draft, so
+          # their addresses only start working once it is published.)
+          jq -r '.platforms[].url' latest.json | grep '/releases/download/updates/' | while read -r url; do
+            curl -sfIL -o /dev/null "$url" || { echo "Missing: $url"; exit 1; }
+          done
+          diff latest.original.json latest.json || true
+
+          gh release upload "$tag" latest.json --clobber
+          while read -r name; do
+            gh release delete-asset "$tag" "$name" --yes
+          done < move.txt
