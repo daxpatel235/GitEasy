@@ -27,7 +27,7 @@ export function OnboardingShell({
   const current = PROGRESS_STEPS.indexOf(step);
 
   return (
-    <div className="relative grid h-full place-items-center overflow-hidden bg-ground px-6 py-10">
+    <div className="relative grid h-full place-items-center overflow-hidden bg-ground px-6 py-10 short:py-6">
       {/* Ambient depth. Purely decorative, and calm enough to ignore. */}
       <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
         <div
@@ -41,7 +41,7 @@ export function OnboardingShell({
       </div>
 
       {(onBack || onSkip) && (
-        <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between px-7 py-6">
+        <div className="absolute inset-x-0 top-0 z-20 flex items-center justify-between px-7 py-6 short:py-3">
           {onBack ? (
             <button
               type="button"
@@ -68,7 +68,7 @@ export function OnboardingShell({
 
       <main
         className={`relative z-10 max-h-full w-full max-w-[620px] overflow-y-auto py-2 ${
-          showProgress ? "pb-14" : ""
+          showProgress ? "pb-14 short:pb-9" : ""
         }`}
       >
         {children}
@@ -76,7 +76,7 @@ export function OnboardingShell({
 
       {showProgress && current >= 0 && (
         <div
-          className="absolute inset-x-0 bottom-0 z-20 flex justify-center pb-8"
+          className="absolute inset-x-0 bottom-0 z-20 flex justify-center pb-8 short:pb-4"
           aria-label={`Step ${current + 1} of ${PROGRESS_STEPS.length}`}
         >
           <div className="flex items-center gap-2">
