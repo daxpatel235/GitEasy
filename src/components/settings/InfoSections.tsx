@@ -2,6 +2,7 @@ import { SettingsRow } from "./SettingsRow";
 import { Button } from "../Button";
 import { Badge } from "../ui/Badge";
 import { Avatar } from "@/views/HistoryView";
+import { ModelList } from "../ModelList";
 import {
   ArchiveIcon,
   ArrowDownIcon,
@@ -20,6 +21,7 @@ import {
   UserIcon,
 } from "../Icons";
 import { RELEASE_NOTES } from "@/data/releaseNotes";
+import { setLocalAiEnabled, setLocalAiIdle, useLocalAi } from "@/hooks/useLocalAi";
 import type { GitIdentity, Remote, Repository } from "@/types/git";
 import type { GitHubAccount } from "@/types/github";
 
@@ -184,7 +186,8 @@ export interface Behaviour {
 export const DEFAULT_BEHAVIOUR: Behaviour = {
   restoreSession: true,
   autoFetch: true,
-  autoSuggest: true,
+  // Off: the model starts only when Generate is clicked.
+  autoSuggest: false,
   confirmPush: true,
   pullBeforePush: true,
   conventionalCommits: true,
@@ -236,22 +239,6 @@ export function GitSection({
         onChange={(v) => set("pullBeforePush", v)}
       />
 
-      <GroupLabel>Writing commits</GroupLabel>
-      <ToggleRow
-        icon={<SparkleIcon className="h-[15px] w-[15px]" />}
-        title="Suggest a message for me"
-        subtitle="Reads what changed and drafts a description. You can always rewrite it."
-        checked={behaviour.autoSuggest}
-        onChange={(v) => set("autoSuggest", v)}
-      />
-      <ToggleRow
-        icon={<RepoIcon className="h-[15px] w-[15px]" />}
-        title="Offer conventional prefixes"
-        subtitle="Shows feat / fix / chore chips above the message box. Many teams require them."
-        checked={behaviour.conventionalCommits}
-        onChange={(v) => set("conventionalCommits", v)}
-      />
-
       <GroupLabel>Guard rails</GroupLabel>
       <ToggleRow
         icon={<ShieldIcon className="h-[15px] w-[15px]" />}
@@ -282,6 +269,225 @@ export function GitSection({
         onChange={(v) => set("warnOnSecrets", v)}
       />
     </div>
+  );
+}
+
+/**
+ * Settings → Commit messages: how the per-file lines are written, the local
+ * model, and when it runs.
+ */
+export function CommitMessagesSection({
+  behaviour,
+  onChange,
+}: {
+  behaviour: Behaviour;
+  onChange: (next: Behaviour) => void;
+}) {
+  const ai = useLocalAi();
+  const status = ai.status;
+
+  return (
+    <div className="flex flex-col gap-[6px]">
+      <GroupLabel>Writing the lines</GroupLabel>
+      <ToggleRow
+        icon={<SparkleIcon className="h-[15px] w-[15px]" />}
+        title="Generate as soon as the commit dialog opens"
+        subtitle={
+          behaviour.autoSuggest
+            ? "On: opening the commit dialog starts the model and writes every line straight away."
+            : "Off: the dialog opens at once with lines from the diff, and the model starts only when you click Generate."
+        }
+        checked={behaviour.autoSuggest}
+        onChange={(v) => onChange({ ...behaviour, autoSuggest: v })}
+      />
+
+      <LocalAiRows />
+
+      {status?.supported && status.enabled !== false && (
+        <>
+          <GroupLabel>Models</GroupLabel>
+          <ModelList />
+
+          <GroupLabel>Memory</GroupLabel>
+          <IdleTimeline
+            value={status.idleSeconds}
+            onChange={(seconds) => void setLocalAiIdle(seconds)}
+          />
+        </>
+      )}
+    </div>
+  );
+}
+
+/** The idle times on offer; 0 = only when GitEasy closes. Matches install.rs. */
+const IDLE_STOPS: { seconds: number; label: string }[] = [
+  { seconds: 15, label: "15 s" },
+  { seconds: 30, label: "30 s" },
+  { seconds: 60, label: "1 min" },
+  { seconds: 120, label: "2 min" },
+  { seconds: 300, label: "5 min" },
+  { seconds: 600, label: "10 min" },
+  { seconds: 0, label: "Never" },
+];
+
+const IDLE_LONG: Record<number, string> = {
+  15: "15 seconds",
+  30: "30 seconds",
+  60: "1 minute",
+  120: "2 minutes",
+  300: "5 minutes",
+  600: "10 minutes",
+};
+
+function idleSentence(seconds: number): string {
+  if (seconds === 0) return "Kept loaded until you minimise or close GitEasy";
+  return `Stops after ${IDLE_LONG[seconds] ?? `${seconds} seconds`} without use`;
+}
+
+/**
+ * "Stop the model when it has been idle for …": a horizontal line with a dot
+ * at every choice. Click a dot, or use the arrow keys.
+ */
+function IdleTimeline({ value, onChange }: { value: number; onChange: (seconds: number) => void }) {
+  const index = Math.max(
+    0,
+    IDLE_STOPS.findIndex((s) => s.seconds === value),
+  );
+  const last = IDLE_STOPS.length - 1;
+  const percent = (index / last) * 100;
+
+  function move(step: number) {
+    const next = IDLE_STOPS[Math.min(last, Math.max(0, index + step))];
+    if (next && next.seconds !== value) onChange(next.seconds);
+  }
+
+  return (
+    <div className="settings-row flex-col !items-stretch gap-4 !py-4">
+      <div className="flex items-start gap-4">
+        <RowIcon>
+          <ClockIcon />
+        </RowIcon>
+        <span className="min-w-0 flex-1">
+          <span className="block text-[16px] font-medium text-content">
+            Stop the model when it has been idle for
+          </span>
+          <span className="mt-[2px] block text-[14px] leading-snug text-muted">
+            {idleSentence(value)}. Short is best for memory; it loads again in a second or two.
+          </span>
+        </span>
+        <span className="flex-none rounded-md bg-accent/15 px-[9px] py-[3px] text-[13px] font-semibold text-accent">
+          {IDLE_STOPS[index]?.label}
+        </span>
+      </div>
+
+      <div
+        role="radiogroup"
+        aria-label="Stop the model when it has been idle for"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+            e.preventDefault();
+            move(1);
+          } else if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+            e.preventDefault();
+            move(-1);
+          }
+        }}
+        className="rounded-md px-[14px] pb-1 pt-2"
+      >
+        <div className="relative h-[18px]">
+          {/* The line, and the part of it up to the chosen time. */}
+          <span className="absolute left-0 right-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-line" />
+          <span
+            className="absolute left-0 top-1/2 h-[3px] -translate-y-1/2 rounded-full bg-accent transition-[width] duration-200"
+            style={{ width: `${percent}%` }}
+          />
+          {IDLE_STOPS.map((stop, i) => {
+            const chosen = i === index;
+            const passed = i <= index;
+            return (
+              <button
+                key={stop.seconds}
+                type="button"
+                role="radio"
+                aria-checked={chosen}
+                aria-label={stop.label}
+                tabIndex={-1}
+                onClick={() => onChange(stop.seconds)}
+                className="absolute top-1/2 grid h-[18px] w-[18px] -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full focus-visible:ring-0 focus-visible:ring-offset-0"
+                style={{ left: `${(i / last) * 100}%` }}
+              >
+                <span
+                  className={`block rounded-full border-2 transition-all duration-200 ${
+                    chosen
+                      ? "h-[16px] w-[16px] border-accent bg-accent shadow-[0_0_0_4px_rgb(var(--accent)/0.18)]"
+                      : passed
+                        ? "h-[10px] w-[10px] border-accent bg-accent"
+                        : "h-[10px] w-[10px] border-line bg-surface hover:border-accent"
+                  }`}
+                />
+              </button>
+            );
+          })}
+        </div>
+        <div className="relative mt-[10px] h-[16px]">
+          {IDLE_STOPS.map((stop, i) => (
+            <button
+              key={stop.seconds}
+              type="button"
+              tabIndex={-1}
+              onClick={() => onChange(stop.seconds)}
+              className={`absolute -translate-x-1/2 whitespace-nowrap text-[12px] transition-colors ${
+                i === index ? "font-semibold text-content" : "text-faint hover:text-content"
+              }`}
+              style={{ left: `${(i / last) * 100}%` }}
+            >
+              {stop.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ClockIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" className="h-[15px] w-[15px]" aria-hidden>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 2" />
+    </svg>
+  );
+}
+
+/**
+ * The local models on or off. Which models are downloaded, and which one is
+ * used, is the model list below it.
+ */
+function LocalAiRows() {
+  const ai = useLocalAi();
+  const status = ai.status;
+  if (!status) return null;
+
+  if (!status.supported) {
+    return (
+      <SettingsRow
+        leading={<RowIcon><SparkleIcon className="h-[15px] w-[15px]" /></RowIcon>}
+        title="Auto commit messages"
+        subtitle="Needs a 64-bit Windows or Linux PC, or an Apple-silicon Mac. Lines are still written from the diff."
+        interactive={false}
+      />
+    );
+  }
+
+  return (
+    <ToggleRow
+      icon={<SparkleIcon className="h-[15px] w-[15px]" />}
+      title="Auto commit messages"
+      subtitle="A small model on your CPU writes each file's line. Offline: your code never leaves this computer."
+      checked={status.enabled !== false}
+      onChange={(v) => void setLocalAiEnabled(v)}
+    />
   );
 }
 
@@ -396,7 +602,7 @@ export function AccountSection({
 
 const SHORTCUTS: { keys: string[]; action: string; note: string }[] = [
   { keys: ["Ctrl", "K"], action: "Open the command palette", note: "Everything the app can do" },
-  { keys: ["Ctrl", "Enter"], action: "Commit", note: "Saves a snapshot on this computer" },
+  { keys: ["Ctrl", "Enter"], action: "Commit", note: "Opens the commit dialog; press again to commit" },
   { keys: ["Ctrl", "Shift", "P"], action: "Push", note: "Opens the confirmation first" },
   { keys: ["Ctrl", "Shift", "L"], action: "Pull", note: "Get other people's work" },
   { keys: ["Ctrl", "B"], action: "Switch branch", note: "Opens the branch picker" },
