@@ -111,6 +111,14 @@ static ENGINE: Option<Asset> = Some(Asset {
     size: 27_602_208,
 });
 
+#[cfg(all(windows, target_arch = "aarch64"))]
+static ENGINE: Option<Asset> = Some(Asset {
+    url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-win-cpu-arm64.zip",
+    file: "llama-b13418-bin-win-cpu-arm64.zip",
+    sha256: "9ecd19f1a734625b3832ba5cb5b553c2de76adb89897604b3de33c16d7254290",
+    size: 15_429_236,
+});
+
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 static ENGINE: Option<Asset> = Some(Asset {
     url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-macos-arm64.tar.gz",
@@ -127,12 +135,22 @@ static ENGINE: Option<Asset> = Some(Asset {
     size: 24_681_205,
 });
 
+#[cfg(all(target_os = "linux", target_arch = "aarch64"))]
+static ENGINE: Option<Asset> = Some(Asset {
+    url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-ubuntu-arm64.tar.gz",
+    file: "llama-b13418-bin-ubuntu-arm64.tar.gz",
+    sha256: "245f8c1b91f27df7b4270030b46dfe29faf16548b3a72d3ecd152958d86e2acb",
+    size: 20_070_476,
+});
+
 /// llama.cpp publishes no CPU build for anything else GitEasy ships on (Intel
 /// Macs). There the descriptions come from the diff facts alone.
 #[cfg(not(any(
     all(windows, target_arch = "x86_64"),
+    all(windows, target_arch = "aarch64"),
     all(target_os = "macos", target_arch = "aarch64"),
     all(target_os = "linux", target_arch = "x86_64"),
+    all(target_os = "linux", target_arch = "aarch64"),
 )))]
 static ENGINE: Option<Asset> = None;
 
