@@ -45,11 +45,12 @@ export function HistoryIcon(props: IconProps) {
   );
 }
 
+/** A gear — the shape everyone reads as "settings" (the old rays read as a sun). */
 export function SettingsIcon(props: IconProps) {
   return (
     <Icon {...props}>
-      <circle cx="12" cy="12" r="2.8" />
-      <path d="M12 3.5v2M12 18.5v2M20.5 12h-2M5.5 12h-2M17.9 6.1l-1.4 1.4M7.5 16.5l-1.4 1.4M17.9 17.9l-1.4-1.4M7.5 7.5 6.1 6.1" />
+      <path d="M10.3 3.2h3.4l.5 2.4a6.8 6.8 0 0 1 1.7 1l2.3-.8 1.7 2.9-1.8 1.6a6.9 6.9 0 0 1 0 2l1.8 1.6-1.7 2.9-2.3-.8a6.8 6.8 0 0 1-1.7 1l-.5 2.4h-3.4l-.5-2.4a6.8 6.8 0 0 1-1.7-1l-2.3.8-1.7-2.9 1.8-1.6a6.9 6.9 0 0 1 0-2L4.4 9.7l1.7-2.9 2.3.8a6.8 6.8 0 0 1 1.7-1Z" />
+      <circle cx="12" cy="12" r="2.6" />
     </Icon>
   );
 }
