@@ -39,6 +39,7 @@ export type SettingsSection =
   | "repository"
   | "remotes"
   | "git"
+  | "commits"
   | "account"
   | "theme"
   | "shortcuts"
