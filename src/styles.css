@@ -39,6 +39,15 @@
     height: 100%;
   }
 
+  /*
+   * Everything a little larger than the sizes written in the components —
+   * text, icons and spacing together, so nothing gets out of proportion.
+   * One number to tune; the webview renders it as crisply as native size.
+   */
+  html {
+    zoom: var(--ui-scale, 1.07);
+  }
+
   body {
     @apply bg-ground text-content font-sans antialiased;
     margin: 0;
@@ -46,6 +55,7 @@
     line-height: 1.5;
     letter-spacing: -0.006em;
     -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
     overflow: hidden;
   }
 
