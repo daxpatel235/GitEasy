@@ -462,7 +462,16 @@ cd tools/commit-ai
 .\pipeline.ps1 -Sizes 0.5B         # one size
 ```
 
-**Releases.** `.github/workflows/release.yml` builds macOS (Apple silicon and Intel), Linux and Windows one at a time, signs the updater artefacts, and publishes `latest.json` for in-app updates.
+**CI.** `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and publishes nothing: typecheck and frontend build, then `cargo check --all-targets` and the unit tests on every release platform. Windows on ARM and Intel macOS are compiled but not tested, because they are cross-compiled.
+
+**Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds six platforms one at a time:
+- macOS (Apple silicon and Intel);
+- Linux x64 and Linux ARM (on GitHub's ARM runner);
+- Windows x64 and Windows ARM (cross-compiled, NSIS only).
+
+It signs the updater artefacts and creates a **draft** release. A last job, *tidy*, then moves the macOS `.app.tar.gz` update bundles to a standing pre-release tagged `updates` and rewrites `latest.json` to point there. That leaves the release page with only installers and `latest.json`. `latest.json` must stay on the newest release, because installed copies look for it at `releases/latest/download/latest.json`.
+
+The AI engine has a pinned llama.cpp build for Windows x64 and ARM, Linux x64 and ARM, and Apple silicon. Intel Macs have none, so they always use the facts-only lines.
 
 ---
 
@@ -488,6 +497,7 @@ cd tools/commit-ai
 | 2026-12-19 | **Settings and look.** Removed the *Runs only while it is needed* row. The *Generate as soon as the commit dialog opens* explanation now follows the switch (it said "Off" while on). Gear icon for Settings. Resizable sidebar with text and icons that scale with it. Interface drawn 7% larger; bigger tick boxes and bold green/red counts. Tauri JS packages bumped to match the Rust crates. |
 | 2026-12-19 | **Installer model page fixed.** The page had never appeared: it was declared in an `NSIS_HOOK_PREFINISHPAGE` macro that Tauri's template doesn't call. Added `installer/installer.nsi` (Tauri's template plus a call to the page before Finish) and `bundle > windows > nsis > template` in `tauri.conf.json`. The release installer now builds with the page between Install and Finish. NSIS 3.11 and `nsis_tauri_utils` 0.5.3 were installed by hand into `%LOCALAPPDATA%\tauri\NSIS` (both SHA-1s checked against Tauri's pins) after Tauri's own download from GitHub timed out. |
 | 2026-12-19 | **Into version control.** The folder (a ZIP of 1.0.2) was connected to `github.com/daxpatel235/GitEasy` without touching files. The work was committed straight onto `main` one file at a time (59 commits, each with its own message, two minutes apart), each pushed as it was made. `README.md` and `CHANGELOG.md` brought up to date (two models, Generate, no title line). `.gitignore` now leaves out Python bytecode and the Colab ZIPs. |
+| 2026-12-19 | **1.1.0 prepared.** Version bumped, in-app notes and changelog written, Tauri CLI pinned to 2.11.4, tag `v1.1.0`. Added a check-only CI workflow, ARM builds for Windows and Linux (with the matching llama.cpp engines), and the release *tidy* job so the release page lists only installers and `latest.json`. |
 
 ---
 
