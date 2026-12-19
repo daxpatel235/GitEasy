@@ -60,7 +60,8 @@
         "displayLanguageSelector": false,
         "installerIcon": "icons/icon.ico",
         "startMenuFolder": "GitEasy",
-        "installerHooks": "installer/hooks.nsh"
+        "installerHooks": "installer/hooks.nsh",
+        "template": "installer/installer.nsi"
       },
       "wix": {
         "language": ["en-US"]
