@@ -3,33 +3,107 @@ name: Release
 # Publishing is deliberate: pushing a v* tag is what cuts a release, so an
 # ordinary commit to main never ships anything. `workflow_dispatch` allows a
 # manual run from the Actions tab when a build needs repeating.
+#
+# Three stages:
+#   1. release  creates one draft release for the tag
+#   2. build    builds every platform at the same time and uploads to it
+#   3. finish   writes latest.json once, from every build's signatures, and
+#               leaves only installers on the release page
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
 
-# The job creates a release and uploads installers to it.
 permissions:
   contents: write
 
 jobs:
+  # Made once, before any build starts. If each parallel build looked for the
+  # draft and created it when missing, two could do so at the same moment and
+  # leave two drafts with half the installers each.
+  release:
+    name: Create the draft release
+    runs-on: ubuntu-22.04
+    outputs:
+      id: ${{ steps.draft.outputs.id }}
+      tag: ${{ steps.draft.outputs.tag }}
+      version: ${{ steps.draft.outputs.version }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: draft
+        env:
+          BODY: |
+            Download the installer for your platform below.
+
+            | Platform | File |
+            | -------- | ---- |
+            | Windows | `x64-setup.exe` — the standard installer, `.msi` for managed deployments. `arm64-setup.exe` for Windows on ARM. |
+            | macOS | `aarch64.dmg` for Apple silicon (M-series), `x64.dmg` for Intel. |
+            | Linux | `.AppImage` runs anywhere; `.deb` for Debian and Ubuntu, `.rpm` for Fedora. `amd64`/`x86_64` for PCs, `aarch64`/`arm64` for ARM. |
+
+            GitEasy needs Git installed to do anything, and the GitHub CLI for the GitHub screens.
+
+            **macOS:** the app is not notarised yet, so the first launch needs
+            right-click → Open rather than a double-click.
+
+            <!-- Do not delete `latest.json` from this release. It is how every
+                 installed copy of GitEasy finds this version; the macOS
+                 update bundles it points to live on the `updates`
+                 pre-release. Removing either silently breaks updating. -->
+        run: |
+          set -euo pipefail
+          version="$(jq -r .version src-tauri/tauri.conf.json)"
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="v${version}"
+          fi
+          # A tag that disagrees with the app's own version would publish
+          # installers whose updater checks against the wrong number.
+          if [ "$tag" != "v${version}" ]; then
+            echo "::error::Tag $tag does not match the app version $version in tauri.conf.json"
+            exit 1
+          fi
+
+          # A re-run picks up the draft it made before; a published release is
+          # never touched.
+          existing="$(gh api "repos/${GH_REPO}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${tag}\") | \"\(.id) \(.draft)\"" | head -n 1)"
+          if [ -n "$existing" ]; then
+            id="${existing% *}"
+            if [ "${existing#* }" != "true" ]; then
+              echo "::error::${tag} is already published"
+              exit 1
+            fi
+            echo "Using the existing draft ${id}"
+          else
+            id="$(gh api -X POST "repos/${GH_REPO}/releases" \
+              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+              -f name="GitEasy ${version}" -f body="$BODY" \
+              -F draft=true -F prerelease=false --jq .id)"
+            echo "Created draft ${id}"
+          fi
+
+          {
+            echo "id=${id}"
+            echo "tag=${tag}"
+            echo "version=${version}"
+          } >> "$GITHUB_OUTPUT"
+
   build:
+    needs: release
     strategy:
       # One platform failing should not discard the installers the others
-      # already produced — they can be attached to the draft by hand.
+      # already produced.
       fail-fast: false
 
-      # The updater's `latest.json` carries one entry per platform, and each job
-      # updates it by downloading the current file, adding its own entry and
-      # re-uploading. That is a read-modify-write with no locking, so two jobs
-      # finishing at once can each write a copy that is missing the other's
-      # platform — leaving some users with no update available at all.
-      #
-      # Building one platform at a time is slower, but a release that silently
-      # cannot update half its users is not worth the saved minutes.
-      max-parallel: 1
-
+      # All at once. None of them writes latest.json (the `finish` job does,
+      # once), so there is no shared file for them to race on.
       matrix:
         include:
           - platform: macos-latest
@@ -105,115 +179,106 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build and publish installers
+      - name: Build and upload installers
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Signs the update bundles and produces `latest.json`. The private key
-          # lives only in repository secrets — an unsigned build cannot install
-          # itself over anybody's copy, which is the whole point of the scheme.
+          # Signs the update bundles. The private key lives only in repository
+          # secrets — an unsigned build cannot install itself over anybody's
+          # copy, which is the whole point of the scheme.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: --target ${{ matrix.target }} ${{ matrix.bundles }}
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
-          releaseName: GitEasy __VERSION__
-          releaseBody: |
-            Download the installer for your platform below.
+          releaseId: ${{ needs.release.outputs.id }}
+          # Each build uploads its installers and a .sig beside every updater
+          # artefact; `finish` turns the signatures into latest.json.
+          includeUpdaterJson: false
+          uploadUpdaterSignatures: true
 
-            | Platform | File |
-            | -------- | ---- |
-            | Windows | `x64-setup.exe` — the standard installer, `.msi` for managed deployments. `arm64-setup.exe` for Windows on ARM. |
-            | macOS | `aarch64.dmg` for Apple silicon (M-series), `x64.dmg` for Intel. |
-            | Linux | `.AppImage` runs anywhere; `.deb` for Debian and Ubuntu, `.rpm` for Fedora. `amd64`/`x86_64` for PCs, `aarch64`/`arm64` for ARM. |
-
-            GitEasy needs Git installed to do anything, and the GitHub CLI for the GitHub screens.
-
-            **macOS:** the app is not notarised yet, so the first launch needs
-            right-click → Open rather than a double-click.
-
-            <!-- Do not delete `latest.json` or the `.app.tar.gz`/`.nsis.zip`
-                 bundles from this release. They are not for people to download
-                 — they are what the in-app updater fetches, and removing them
-                 silently breaks updating for everybody already running
-                 GitEasy. -->
-
-          # Published as a draft so the release can be read over before it goes
-          # public, and so all the matrix jobs can attach to the same one.
-          releaseDraft: true
-          prerelease: false
-
-  # The release page should list only what people install. The updater also
-  # needs the macOS `.app.tar.gz` bundles (Windows and Linux update from the
-  # installers themselves), so those move to one standing pre-release, tagged
-  # `updates`, and latest.json is rewritten to fetch them from there.
-  #
-  # latest.json itself must stay on this release: every installed copy looks
-  # for it at releases/latest/download/latest.json, and that address is built
-  # into the app. It is 2 KB.
-  tidy:
-    name: Keep only installers on the release page
-    needs: build
+  # latest.json must stay on this release: every installed copy looks for it
+  # at releases/latest/download/latest.json, and that address is built into
+  # the app. Everything else people do not install (the macOS .app.tar.gz
+  # update bundles, the .sig files) leaves the page: the bundles move to the
+  # standing `updates` pre-release, the signatures live on inside latest.json.
+  finish:
+    name: Write latest.json and keep only installers
+    needs: [release, build]
     runs-on: ubuntu-22.04
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
+      RELEASE_ID: ${{ needs.release.outputs.id }}
+      TAG: ${{ needs.release.outputs.tag }}
+      VERSION: ${{ needs.release.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
-      - name: Move the update bundles
+      - name: Write latest.json and tidy the release
         run: |
           set -euo pipefail
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            tag="${{ github.ref_name }}"
-          else
-            tag="v$(jq -r .version src-tauri/tauri.conf.json)"
-          fi
-          version="${tag#v}"
-          base="https://github.com/${GH_REPO}/releases/download"
-
+          api="https://api.github.com/repos/${GH_REPO}"
           work="$(mktemp -d)"
-          cd "$work"
 
-          # Everything on the release that is neither an installer nor latest.json.
-          gh release view "$tag" --json assets --jq '.assets[].name' > all.txt
-          grep -Ev '\.(exe|msi|dmg|AppImage|deb|rpm)$|^latest\.json$' all.txt > move.txt || true
-          if [ ! -s move.txt ]; then
-            echo "Nothing to move."
-            exit 0
-          fi
-          echo "Moving:"; cat move.txt
+          fetch_asset() {  # asset id, destination
+            curl -sfL -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Accept: application/octet-stream" \
+              "${api}/releases/assets/$1" -o "$2"
+          }
+          asset_id() {  # asset name
+            jq -r --arg n "$1" '.assets[] | select(.name == $n) | .id' "$work/release.json"
+          }
 
-          # The standing pre-release that holds every version's update bundles.
-          # A pre-release is never "latest", so it cannot hide latest.json.
+          gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" > "$work/release.json"
+          echo "On the release:"; jq -r '.assets[].name' "$work/release.json"
+
+          mkdir "$work/sigs"
+          jq -r '.assets[] | select(.name | endswith(".sig")) | "\(.id) \(.name)"' "$work/release.json" |
+            while read -r id name; do
+              fetch_asset "$id" "$work/sigs/$name"
+            done
+
+          # Fails, and stops here, if any platform has no signed update.
+          python3 .github/scripts/latest_json.py \
+            --release "$work/release.json" --sigs "$work/sigs" \
+            --repo "$GH_REPO" --tag "$TAG" --version "$VERSION" --out "$work/out"
+
+          # The standing pre-release that holds every version's macOS update
+          # bundles. A pre-release is never "latest", so it cannot hide
+          # latest.json.
           if ! gh release view updates > /dev/null 2>&1; then
             gh release create updates --prerelease --target main \
               --title "Update files (not for download)" \
               --notes "Files the in-app updater downloads. To install GitEasy, use the latest release instead."
           fi
-
-          gh release download "$tag" --pattern latest.json
-          cp latest.json latest.original.json
-          while read -r name; do
-            gh release download "$tag" --pattern "$name"
-            # Versioned, so each release's bundles sit side by side.
-            new="${version}_${name}"
-            mv "$name" "$new"
-            gh release upload updates "$new" --clobber
-            jq --arg old "${base}/${tag}/${name}" --arg new "${base}/updates/${new}" \
-              '(.platforms[].url) |= (if . == $old then $new else . end)' \
-              latest.json > latest.next && mv latest.next latest.json
-          done < move.txt
+          while read -r name new; do
+            [ -n "$name" ] || continue
+            fetch_asset "$(asset_id "$name")" "$work/$new"
+            gh release upload updates "$work/$new" --clobber
+          done < "$work/out/move.txt"
 
           # Every moved bundle must be downloadable where latest.json now points.
           # (The installers stay on this release, which is still a draft, so
           # their addresses only start working once it is published.)
-          jq -r '.platforms[].url' latest.json | grep '/releases/download/updates/' | while read -r url; do
-            curl -sfIL -o /dev/null "$url" || { echo "Missing: $url"; exit 1; }
-          done
-          diff latest.original.json latest.json || true
+          jq -r '.platforms[].url' "$work/out/latest.json" | grep '/releases/download/updates/' | sort -u |
+            while read -r url; do
+              curl -sfIL -o /dev/null "$url" || { echo "::error::Not downloadable: $url"; exit 1; }
+            done
 
-          gh release upload "$tag" latest.json --clobber
+          old="$(asset_id latest.json)"
+          if [ -n "$old" ]; then
+            gh api -X DELETE "repos/${GH_REPO}/releases/assets/${old}"
+          fi
+          upload="$(jq -r .upload_url "$work/release.json" | sed 's/{.*}//')"
+          curl -sf -X POST -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            --data-binary "@$work/out/latest.json" "${upload}?name=latest.json" > /dev/null
+
           while read -r name; do
-            gh release delete-asset "$tag" "$name" --yes
-          done < move.txt
+            [ -n "$name" ] || continue
+            gh api -X DELETE "repos/${GH_REPO}/releases/assets/$(asset_id "$name")"
+          done < "$work/out/delete.txt"
+
+          echo "latest.json:"; jq '.platforms | map_values(.url)' "$work/out/latest.json"
+          echo "Left on the release:"
+          gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '.assets[].name'
