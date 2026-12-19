@@ -503,12 +503,13 @@ The AI engine has a pinned llama.cpp build for Windows x64 and ARM, Linux x64 an
 | 2026-12-19 | **Installer model page fixed.** The page had never appeared: it was declared in an `NSIS_HOOK_PREFINISHPAGE` macro that Tauri's template doesn't call. Added `installer/installer.nsi` (Tauri's template plus a call to the page before Finish) and `bundle > windows > nsis > template` in `tauri.conf.json`. The release installer now builds with the page between Install and Finish. NSIS 3.11 and `nsis_tauri_utils` 0.5.3 were installed by hand into `%LOCALAPPDATA%\tauri\NSIS` (both SHA-1s checked against Tauri's pins) after Tauri's own download from GitHub timed out. |
 | 2026-12-19 | **Into version control.** The folder (a ZIP of 1.0.2) was connected to `github.com/daxpatel235/GitEasy` without touching files. The work was committed straight onto `main` one file at a time (59 commits, each with its own message, two minutes apart), each pushed as it was made. `README.md` and `CHANGELOG.md` brought up to date (two models, Generate, no title line). `.gitignore` now leaves out Python bytecode and the Colab ZIPs. |
 | 2026-12-19 | **1.1.0 prepared.** Version bumped, in-app notes and changelog written, Tauri CLI pinned to 2.11.4, tag `v1.1.0`. Added a check-only CI workflow, ARM builds for Windows and Linux (with the matching llama.cpp engines), and the release *tidy* job so the release page lists only installers and `latest.json`. |
+| 2026-12-19 | **1.1.0 built.** Releases now build all six platforms in parallel (8 minutes for the whole run), with `latest.json` written once at the end from every build's signatures (17 entries, all checked). The Linux ARM AppImage needed `xdg-utils` on the ARM runner. **The Hugging Face repository `daxpatel235/GitEasy-Commit` was made public**; both GGUFs download without signing in, at their pinned sizes. The 1.1.0 release waits as a draft. |
 
 ---
 
 ## 11. What is left
 
-1. **Make the Hugging Face repository public.** The app downloads from `daxpatel235/GitEasy-Commit`, which is private, so real downloads fail until it is public. Review the licence points in item 5 first.
+1. **Publish the 1.1.0 draft release** after reading it over. It is built, checked and has its notes; publishing it starts automatic updates for 1.0.2 users.
 2. **Optional round 3** (big changes).
 3. **Optional:** mirror the engine on Hugging Face, because GitHub's download server proved unreliable on some networks.
 4. **End-to-end test** of the real installer and app: the two-model page, Retry, Download later, uninstall prompt, real commits, speed on a weaker CPU.
