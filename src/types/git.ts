@@ -99,6 +99,89 @@ export interface CommitSuggestion {
   alternatives?: string[];
 }
 
+/* --- Auto commit messages (the local model) ------------------------------- */
+
+/** One of the models GitEasy offers, as Settings and the commit dialog list it. */
+export interface LocalAiModel {
+  id: string;
+  name: string;
+  /** What it is best for, one line under the name. */
+  summary: string;
+  /** The download, in bytes. */
+  sizeBytes: number;
+  /** Memory it takes while it runs, in bytes. */
+  memoryBytes: number;
+  installed: boolean;
+  /** The one Generate uses. */
+  active: boolean;
+  /** Part of the download running now. */
+  downloading: boolean;
+  /** Still to download for this model alone (the engine comes on top). */
+  remainingBytes: number;
+}
+
+export interface LocalAiStatus {
+  /** False where there is no CPU engine for this platform (Intel Macs). */
+  supported: boolean;
+  /** The engine and the model Generate uses are both downloaded. */
+  installed: boolean;
+  /** The person's answer — in the installer, the commit dialog or Settings. */
+  enabled: boolean | null;
+  /**
+   * Seconds the model may sit unused before it is stopped to free its memory;
+   * 0 = only when GitEasy closes. It never starts with GitEasy: only when
+   * Generate is clicked. It also stops when GitEasy is minimised.
+   */
+  idleSeconds: number;
+  /** The model Generate uses. */
+  modelId: string;
+  modelName: string;
+  /** Memory that model takes while it runs, in bytes. */
+  memoryBytes: number;
+  /** Still to download before Generate can use that model, engine included. */
+  downloadBytes: number;
+  /** The engine, if it still has to be downloaded (shared by every model). */
+  engineBytes: number;
+  /** What the downloaded files take on disk, in bytes. */
+  installedBytes: number;
+  downloading: boolean;
+  /** Every model on offer, in order. */
+  models: LocalAiModel[];
+}
+
+export interface DownloadProgress {
+  phase: "engine" | "model" | "verifying" | "unpacking" | "done";
+  /** The model being fetched; null for the engine. */
+  model: string | null;
+  received: number;
+  total: number;
+}
+
+export type EngineState = "starting" | "ready" | "off" | "missing" | "unsupported" | "failed";
+
+/** Where a file's line came from: the model, the diff facts, or the person. */
+export type LineSource = "model" | "facts";
+
+/** Streamed while a commit's lines are being written. */
+export type DescribeEvent =
+  | {
+      type: "drafts";
+      files: { path: string; description: string; needsModel: boolean }[];
+    }
+  | { type: "engine"; state: EngineState; message: string | null }
+  | { type: "fileStart"; path: string }
+  | { type: "fileText"; path: string; text: string }
+  | { type: "fileDone"; path: string; description: string; source: LineSource }
+  | { type: "finished" };
+
+export interface DescribeOptions {
+  /** Lines the result must not repeat. */
+  avoid?: string[];
+  /** Asked for again — vary the wording. */
+  fresh?: boolean;
+  useModel: boolean;
+}
+
 export interface PushResult {
   message: string;
   fileCount: number;
