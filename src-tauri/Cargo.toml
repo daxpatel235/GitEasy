@@ -41,6 +41,10 @@ notify = "6"
 # that ever touches the network directly. `rustls` avoids linking OpenSSL.
 ureq = { version = "2", default-features = false, features = ["tls", "json"] }
 
+# Checks the downloaded commit-message model and engine against pinned hashes
+# before either is ever run.
+sha2 = "0.10"
+
 [profile.release]
 codegen-units = 1
 lto = true
