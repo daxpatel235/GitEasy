@@ -1,5 +1,4 @@
 import { memo } from "react";
-import { CommitBox } from "@/components/CommitBox";
 import { FileList } from "@/components/FileList";
 import { Button } from "@/components/Button";
 import { Badge } from "@/components/ui/Badge";
@@ -20,17 +19,7 @@ interface ChangesViewProps {
   files: ChangedFile[];
   pendingCommits: LocalSave[];
   conflicts: Conflict[];
-  message: string;
-  description: string;
-  explanation: string;
-  regenerating: boolean;
-  /** How many messages were suggested for these changes, and which is showing. */
-  suggestionCount: number;
-  suggestionIndex: number;
   pushResult: PushResult | null;
-  onMessageChange: (message: string) => void;
-  onDescriptionChange: (description: string) => void;
-  onRegenerate: () => void;
   onToggleFile: (path: string) => void;
   onToggleAll: (staged: boolean) => void;
   onDiscardFile: (path: string) => void;
@@ -48,16 +37,7 @@ const ChangesViewImpl = ({
   files,
   pendingCommits,
   conflicts,
-  message,
-  description,
-  explanation,
-  regenerating,
-  suggestionCount,
-  suggestionIndex,
   pushResult,
-  onMessageChange,
-  onDescriptionChange,
-  onRegenerate,
   onToggleFile,
   onToggleAll,
   onDiscardFile,
@@ -84,7 +64,7 @@ const ChangesViewImpl = ({
         subtitle={
           files.length === 0
             ? "Files you have edited since your last commit show up here."
-            : "Tick what belongs together, describe it, and commit. Nothing leaves your computer at this step."
+            : "Tick what belongs together and press Commit — a line is written for each file. Nothing leaves your computer at this step."
         }
         actions={
           files.length > 0 ? (
@@ -97,7 +77,7 @@ const ChangesViewImpl = ({
       >
         {files.length > 0 && (
           <div className="flex flex-wrap items-center gap-3 text-[13px] text-muted">
-            <span className="font-mono tabular-nums">
+            <span className="font-mono text-[14px] font-semibold tabular-nums">
               <span className="text-added">+{additions}</span>{" "}
               <span className="text-deleted">−{deletions}</span>
             </span>
@@ -189,18 +169,6 @@ const ChangesViewImpl = ({
             />
           </section>
 
-          <CommitBox
-            message={message}
-            explanation={explanation}
-            description={description}
-            onMessageChange={onMessageChange}
-            onDescriptionChange={onDescriptionChange}
-            onRegenerate={onRegenerate}
-            regenerating={regenerating}
-            suggestionCount={suggestionCount}
-            suggestionIndex={suggestionIndex}
-          />
-
           {staged.length === 0 && (
             <p className="text-center text-[13px] text-muted">
               Tick at least one file above before you can commit.
@@ -259,5 +227,5 @@ function PushedState({
   );
 }
 
-/** Memoised: the parent re-renders on every keystroke in the commit box. */
+/** Memoised: the parent re-renders often (file watcher, dialogs, toasts). */
 export const ChangesView = memo(ChangesViewImpl);
