@@ -17,11 +17,11 @@ Everything you learn here transfers. To the terminal, to your team, to every tut
 
 Grab the installer for your platform from the [**Releases**](https://github.com/daxpatel235/GitEasy/releases/latest) page.
 
-| Platform | File |
-| -------- | ---- |
-| Windows  | `.exe` installer, or `.msi` for managed deployments |
-| macOS    | `.dmg` |
-| Linux    | `.AppImage`, `.deb` or `.rpm` |
+| Platform | Intel / AMD (x64) | ARM |
+| -------- | ----------------- | --- |
+| Windows  | `x64-setup.exe`, or `.msi` for managed deployments | `arm64-setup.exe` (Snapdragon and other Windows on ARM PCs) |
+| macOS    | `x64.dmg` (Intel Macs) | `aarch64.dmg` (Apple silicon: M1 and later) |
+| Linux    | `amd64.AppImage`, `.deb`, or `x86_64.rpm` | `aarch64.AppImage`, `arm64.deb`, or `aarch64.rpm` |
 
 No account required. No sign-up wall. GitEasy is free, and it stays free.
 
