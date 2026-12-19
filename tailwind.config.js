@@ -3,6 +3,11 @@ export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
+      // Short windows (the app's minimum is 560 px tall): `short:` compacts
+      // screens that must fit without scrolling, such as onboarding.
+      screens: {
+        short: { raw: "(max-height: 680px)" },
+      },
       // Every color resolves through a CSS variable so switching themes is a
       // single attribute change on <html> — no class swapping, no rebuild.
       colors: {
@@ -79,6 +84,11 @@ export default {
           from: { transform: "scaleX(0)" },
           to: { transform: "scaleX(1)" },
         },
+        /* The typing caret while a commit line is being written. */
+        caret: {
+          "0%, 100%": { opacity: "1" },
+          "50%": { opacity: "0" },
+        },
       },
       animation: {
         "fade-in": "fade-in .16s ease-out",
@@ -90,6 +100,7 @@ export default {
         "pop-in": "pop-in .5s cubic-bezier(.16,1,.3,1) both",
         drift: "drift 18s ease-in-out infinite",
         "bar-grow": "bar-grow .5s cubic-bezier(.16,1,.3,1) both",
+        caret: "caret 1s step-end infinite",
       },
     },
   },
