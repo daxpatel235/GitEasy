@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Sidebar, type NavCounts } from "@/components/Sidebar";
 import { TopBar } from "@/components/TopBar";
 import { PushModal } from "@/components/PushModal";
+import { CommitModal } from "@/components/CommitModal";
 import { CloneModal } from "@/components/CloneModal";
 import { NewProjectModal } from "@/components/NewProjectModal";
 import { ConflictModal } from "@/components/ConflictModal";
@@ -142,22 +143,11 @@ export default function App() {
   /** Projects opened before, so reopening one does not mean re-navigating. */
   const [recents, setRecents] = useState<RecentRepository[]>([]);
 
-  const [message, setMessage] = useState("");
-  const [description, setDescription] = useState("");
-  const [explanation, setExplanation] = useState("");
-  const [regenerating, setRegenerating] = useState(false);
-
   /**
-   * Every message suggested for the current changes, headline first.
-   *
-   * Held so "Suggest another" can hand back a genuinely different message
-   * immediately, rather than asking the backend again and getting the same
-   * deterministic answer back.
+   * The commit dialog. The message is written there — a title plus one line
+   * per file — so nothing about it lives on the Changes screen any more.
    */
-  const suggestions = useRef<string[]>([]);
-  const suggestionAt = useRef(0);
-  /** Mirrors the two refs above, purely so the button can show "2/4". */
-  const [suggestionPosition, setSuggestionPosition] = useState({ index: 0, count: 0 });
+  const [commitOpen, setCommitOpen] = useState(false);
 
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -181,45 +171,6 @@ export default function App() {
   /* ---------------------------------------------------------------------- */
   /* Loading                                                                 */
   /* ---------------------------------------------------------------------- */
-
-  /**
-   * Draft a commit message from the current changes.
-   *
-   * Never overwrites something the user has started typing — losing a
-   * half-written message to a background refresh is worse than having no
-   * suggestion at all.
-   */
-  const loadSuggestion = useCallback(
-    async (forFiles: ChangedFile[], target?: Repository | null) => {
-      if (!behaviour.autoSuggest || forFiles.length === 0) {
-        setExplanation("");
-        suggestions.current = [];
-        suggestionAt.current = 0;
-        setSuggestionPosition({ index: 0, count: 0 });
-        return;
-      }
-
-      const project = target ?? repoRef.current;
-      if (!project) return;
-
-      try {
-        const suggestion = await gitService.suggestCommitMessage(forFiles, project);
-
-        suggestions.current = [suggestion.message, ...(suggestion.alternatives ?? [])].filter(
-          (m) => m.trim().length > 0,
-        );
-        suggestionAt.current = 0;
-        setSuggestionPosition({ index: 0, count: suggestions.current.length });
-
-        // Re-check after the await: the user may have typed while it ran.
-        setMessage((current) => (current.trim().length > 0 ? current : suggestion.message));
-        setExplanation(suggestion.explanation);
-      } catch {
-        // A missing suggestion is not worth reporting — the box still works.
-      }
-    },
-    [behaviour.autoSuggest],
-  );
 
   /**
    * The part of the project that changes when a file is saved.
@@ -401,8 +352,8 @@ export default function App() {
 
       // Show the connection dialog immediately.
       //
-      // Everything below it — the file list, history, the commit suggestion,
-      // anything from GitHub — is work the dialog does not display, and the
+      // Everything below it — the file list, history, anything from GitHub —
+      // is work the dialog does not display, and the
       // only thing it asks for is a branch name it already has. Awaiting any of
       // it first meant the window sat frozen between choosing a folder and the
       // dialog appearing, which on a large repository is seconds.
@@ -413,16 +364,14 @@ export default function App() {
 
       // Loaded in the background; the branch list refreshes the dialog in place
       // as soon as it arrives.
-      void loadRepoState(selected)
-        .then((changed) => void loadSuggestion(changed, selected))
-        .catch(() => undefined);
+      void loadRepoState(selected).catch(() => undefined);
       void gitService
         .getPendingCommits(selected)
         .then(setPendingCommits)
         .catch(() => undefined);
       void loadGitHubState(selected);
     },
-    [loadRepoState, loadSuggestion, loadGitHubState],
+    [loadRepoState, loadGitHubState],
   );
 
   /**
@@ -446,13 +395,11 @@ export default function App() {
 
       // Same background loading as opening by hand — the window stays
       // responsive while Git and GitHub are read.
-      void loadRepoState(saved)
-        .then((changed) => void loadSuggestion(changed, saved))
-        .catch(() => undefined);
+      void loadRepoState(saved).catch(() => undefined);
       void gitService.getPendingCommits(saved).then(setPendingCommits).catch(() => undefined);
       void loadGitHubState(saved);
     },
-    [loadRepoState, loadSuggestion, loadGitHubState],
+    [loadRepoState, loadGitHubState],
   );
 
   useSessionRestore({
@@ -621,32 +568,12 @@ export default function App() {
   /* ---------------------------------------------------------------------- */
 
   const stagedFiles = useMemo(() => files.filter((f) => f.staged), [files]);
-  const canCommit = stagedFiles.length > 0 && message.trim().length > 0;
+  /** Whether the Commit button can open the dialog. */
+  const canCommit = stagedFiles.length > 0;
 
-  // Stable, so it does not invalidate the memoised Changes screen on every
-  // keystroke in the message box.
-  const regenerate = useCallback(async () => {
-    // The backend hands back several distinct messages at once, so the usual
-    // case is stepping to the next one — no round trip, no spinner, and never
-    // the same sentence twice.
-    const cached = suggestions.current;
-    if (cached.length > 1) {
-      suggestionAt.current = (suggestionAt.current + 1) % cached.length;
-      setMessage(cached[suggestionAt.current]!);
-      setSuggestionPosition({ index: suggestionAt.current, count: cached.length });
-      return;
-    }
-
-    setRegenerating(true);
-    try {
-      // Clearing first lets the suggestion replace what is there — otherwise
-      // `loadSuggestion` keeps the existing text rather than overwriting it.
-      setMessage("");
-      await loadSuggestion(filesRef.current);
-    } finally {
-      setRegenerating(false);
-    }
-  }, [loadSuggestion]);
+  const openCommit = useCallback(() => {
+    if (filesRef.current.some((f) => f.staged)) setCommitOpen(true);
+  }, []);
 
   /**
    * Tick or untick a file.
@@ -696,9 +623,14 @@ export default function App() {
     [repo, files, reportError],
   );
 
-  /** Local and reversible — the step users take most often. */
-  const commit = useCallback(async () => {
-    if (!repo || !canCommit) return;
+  /**
+   * Local and reversible — the step users take most often.
+   *
+   * `message` comes from the commit dialog: the title, a blank line, then one
+   * `path: description` line per file.
+   */
+  const commit = useCallback(async (message: string) => {
+    if (!repo || !canCommit || !message.trim()) return;
 
     const currentBranch = branches.find((b) => b.name === repo.branch);
     if (behaviour.warnOnMainBranch && currentBranch?.isDefault) {
@@ -723,18 +655,14 @@ export default function App() {
         for (const warning of warnings) toast(warning.message, "warn");
       }
 
-      const full = description.trim() ? `${message}\n\n${description.trim()}` : message;
-      const result = await gitService.commit(repo, stagedFiles, full);
+      const result = await gitService.commit(repo, stagedFiles, message.trim());
 
       setPendingCommits((prev) => [...prev, result.save]);
-      setMessage("");
-      setDescription("");
-      setExplanation("");
+      setCommitOpen(false);
 
       // Re-read rather than filtering locally: a commit can leave files behind
       // (unticked ones, and anything edited again while it ran).
-      const changed = await loadRepoState(repo);
-      await loadSuggestion(changed);
+      await loadRepoState(repo);
       toast("Committed on this computer. Push when you want to share it.", "success");
     } catch (error) {
       const failure = reportError(error, "Could not commit.");
@@ -753,12 +681,9 @@ export default function App() {
     behaviour.warnOnMainBranch,
     behaviour.warnOnLargeFiles,
     behaviour.warnOnSecrets,
-    description,
-    message,
     stagedFiles,
     toast,
     loadRepoState,
-    loadSuggestion,
     reportError,
     environment,
   ]);
@@ -825,15 +750,14 @@ export default function App() {
         } else {
           toast("You now have everyone else's latest work.", "success");
         }
-        const changed = await loadRepoState(repo);
-        await loadSuggestion(changed);
+        await loadRepoState(repo);
       } catch (error) {
         reportError(error, "Could not pull from GitHub.");
       } finally {
         setBusy(null);
       }
     },
-    [repo, loadRepoState, loadSuggestion, toast, reportError],
+    [repo, loadRepoState, toast, reportError],
   );
 
   const checkForUpdates = useCallback(async () => {
@@ -893,8 +817,7 @@ export default function App() {
         await gitService.switchBranch(repo, name);
         const updated = { ...repo, branch: name };
         setRepo(updated);
-        const changed = await loadRepoState(updated);
-        await loadSuggestion(changed);
+        await loadRepoState(updated);
         setPendingCommits(await gitService.getPendingCommits(updated).catch(() => []));
         toast(`Now on ${name}.`, "success");
       } catch (error) {
@@ -903,7 +826,7 @@ export default function App() {
         setBusy(null);
       }
     },
-    [repo, loadRepoState, loadSuggestion, toast, reportError],
+    [repo, loadRepoState, toast, reportError],
   );
 
   const createBranch = useCallback(
@@ -930,24 +853,16 @@ export default function App() {
     if (!repo || files.length === 0) return;
     setBusy("shelve");
     try {
-      const label = message.trim() || `Work in progress on ${repo.branch}`;
-      await gitService.shelve(repo, label);
+      await gitService.shelve(repo, `Work in progress on ${repo.branch}`);
       setStashes(await gitService.getStashes(repo));
       setFiles(await gitService.getChangedFiles(repo));
-      setMessage("");
-      setDescription("");
-      setExplanation("");
-      // The shelved changes are gone, so the messages written for them are too.
-      suggestions.current = [];
-      suggestionAt.current = 0;
-      setSuggestionPosition({ index: 0, count: 0 });
       toast("Set aside. Your project is clean — put it back from the Shelf whenever.", "success");
     } catch (error) {
       reportError(error, "Could not set that work aside.");
     } finally {
       setBusy(null);
     }
-  }, [repo, files.length, message, toast, reportError]);
+  }, [repo, files.length, toast, reportError]);
 
   const resolveConflict = useCallback(
     async (path: string, keep: "mine" | "theirs") => {
@@ -976,8 +891,7 @@ export default function App() {
       await gitService.continueOperation(repo);
       setConflicts([]);
       setConflictOpen(false);
-      const changed = await loadRepoState(repo);
-      await loadSuggestion(changed);
+      await loadRepoState(repo);
       setCommits(await gitService.getHistory(repo, repo.branch));
       setSync(await gitService.getSyncState(repo));
       toast("Merge finished.", "success");
@@ -988,7 +902,7 @@ export default function App() {
     } finally {
       setBusy(null);
     }
-  }, [repo, loadRepoState, loadSuggestion, toast, reportError]);
+  }, [repo, loadRepoState, toast, reportError]);
 
   /** Abandon the merge or rebase and put the branch back as it was. */
   const abortConflicts = useCallback(async () => {
@@ -998,15 +912,14 @@ export default function App() {
       await gitService.abortOperation(repo);
       setConflicts([]);
       setConflictOpen(false);
-      const changed = await loadRepoState(repo);
-      await loadSuggestion(changed);
+      await loadRepoState(repo);
       toast("Stopped. Your branch is back as it was before.", "info");
     } catch (error) {
       reportError(error, "Could not stop that operation.");
     } finally {
       setBusy(null);
     }
-  }, [repo, loadRepoState, loadSuggestion, toast, reportError]);
+  }, [repo, loadRepoState, toast, reportError]);
 
   /**
    * Fetch one file's diff, for a row opened in a list that shipped without it.
@@ -1066,8 +979,7 @@ export default function App() {
           toast("That undo overlaps with other work. Pick which version to keep.", "warn");
           return;
         }
-        const changed = await loadRepoState(repo);
-        await loadSuggestion(changed);
+        await loadRepoState(repo);
         setView("changes");
         toast("A change undoing that commit is waiting in Changes.", "success");
       } catch (error) {
@@ -1076,7 +988,7 @@ export default function App() {
         setBusy(null);
       }
     },
-    [repo, loadRepoState, loadSuggestion, toast, reportError],
+    [repo, loadRepoState, toast, reportError],
   );
 
   /** Apply one commit from another branch onto this one. */
@@ -1198,8 +1110,7 @@ export default function App() {
       setBusy("unshelve");
       try {
         const found = await gitService.unshelve(repo, id);
-        const changed = await loadRepoState(repo);
-        await loadSuggestion(changed);
+        await loadRepoState(repo);
 
         if (found.length > 0) {
           setConflicts(found);
@@ -1216,7 +1127,7 @@ export default function App() {
         setBusy(null);
       }
     },
-    [repo, loadRepoState, loadSuggestion, toast, reportError],
+    [repo, loadRepoState, toast, reportError],
   );
 
   const dropShelf = useCallback(
@@ -1405,8 +1316,8 @@ export default function App() {
    * keydown listener on every character typed; reading them through a ref lets
    * the listener be registered exactly once.
    */
-  const shortcuts = useRef({ repo, connectedRepo, canCommit, commit, startPush, pull, loadRepoState });
-  shortcuts.current = { repo, connectedRepo, canCommit, commit, startPush, pull, loadRepoState };
+  const shortcuts = useRef({ repo, connectedRepo, canCommit, commitOpen, openCommit, startPush, pull, loadRepoState });
+  shortcuts.current = { repo, connectedRepo, canCommit, commitOpen, openCommit, startPush, pull, loadRepoState };
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -1426,12 +1337,13 @@ export default function App() {
 
       const current = shortcuts.current;
 
-      // The rest need a project open and no dialog in the way.
-      if (!current.repo || current.connectedRepo) return;
+      // The rest need a project open and no dialog in the way. The commit
+      // dialog handles its own Ctrl + Enter.
+      if (!current.repo || current.connectedRepo || current.commitOpen) return;
 
       if (key === "enter" && current.canCommit) {
         e.preventDefault();
-        void current.commit();
+        current.openCommit();
       } else if (e.shiftKey && key === "p") {
         e.preventDefault();
         current.startPush();
@@ -1483,11 +1395,11 @@ export default function App() {
       {
         id: "commit",
         label: "Commit",
-        hint: "Save a snapshot of the ticked files on this computer",
+        hint: "Describe the ticked files and save a snapshot on this computer",
         group: "Everyday",
         icon: <CheckIcon className="h-[15px] w-[15px]" />,
         disabled: !canCommit,
-        run: () => void commit(),
+        run: openCommit,
       },
       {
         id: "push",
@@ -1626,7 +1538,7 @@ export default function App() {
     files.length,
     sync,
     canCommit,
-    commit,
+    openCommit,
     startPush,
     pull,
     checkForUpdates,
@@ -1796,16 +1708,7 @@ export default function App() {
                 files={files}
                 pendingCommits={pendingCommits}
                 conflicts={conflicts}
-                message={message}
-                description={description}
-                explanation={explanation}
-                regenerating={regenerating}
-                suggestionCount={suggestionPosition.count}
-                suggestionIndex={suggestionPosition.index}
                 pushResult={pushResult}
-                onMessageChange={setMessage}
-                onDescriptionChange={setDescription}
-                onRegenerate={regenerate}
                 onToggleFile={toggleFile}
                 onToggleAll={toggleAll}
                 onDiscardFile={(path) => void discardFile(path)}
@@ -1976,7 +1879,7 @@ export default function App() {
               <Button
                 variant="primary"
                 className="flex-1"
-                onClick={() => void commit()}
+                onClick={openCommit}
                 disabled={busy !== null || !canCommit}
               >
                 <CheckIcon className="h-[16px] w-[16px]" />
@@ -2040,6 +1943,18 @@ export default function App() {
           onExplain={
             repo ? (path) => gitService.explainConflict(repo, path) : undefined
           }
+        />
+      )}
+
+      {/* One line per file, written as soon as it opens. */}
+      {commitOpen && (
+        <CommitModal
+          repo={repo}
+          files={stagedFiles}
+          autoWrite={behaviour.autoSuggest}
+          busy={busy === "commit"}
+          onCancel={() => setCommitOpen(false)}
+          onCommit={(message) => void commit(message)}
         />
       )}
 
