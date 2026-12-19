@@ -5,6 +5,55 @@ All notable changes to GitEasy are recorded here. Versions follow
 
 ---
 
+## Unreleased
+
+### Added
+
+**A line for every file, written on your computer.**
+
+Pressing Commit now opens a dialog instead of committing from a box on the
+Changes screen. It shows a line for every ticked file, taken from its changes;
+**Generate** has an on-device model write a fuller line for each, streamed in
+as it is written. Each line can be edited or written again, and the message is
+stored as GitHub shows it: `path: description` for every file.
+
+There are two models, both Qwen2.5-Coder fine-tuned for this job and run on the
+CPU through llama.cpp: **GitEasy Commit 1.5B** (843 MB, the most accurate) and
+**GitEasy Commit 0.5B** (305 MB, the fastest). On a 200-commit test, lines of
+the right length went from 54.5% with the stock model to 96.5% and 97.5%.
+Neither is in the installer. The Windows setup has a new *Auto commit
+messages* page with a tick-box for each, a progress bar, a SHA-256 check, Retry
+and Download later; they can also be downloaded, switched and removed in the
+new **Settings → Commit messages** section and from the commit dialog.
+Downloads resume where they stopped.
+
+The model starts only when Generate is clicked, and stops when it has been idle
+for the time chosen in Settings (30 seconds by default), when GitEasy is
+minimised, and when it closes.
+
+Accuracy comes first. Each diff is read for facts that are certainly true —
+functions, imports, dependency versions, settings, headings — the model writes
+from those, and any line that is vague, repeats another file's line or names
+something not in the diff is rejected and rewritten. Without the model every
+line is still written, from the facts alone.
+
+### Changed
+
+- The sidebar can be dragged wider or narrower; its text and icons scale with it.
+- Larger text throughout, larger tick boxes, and bold green and red line counts.
+- A gear icon for Settings.
+- Onboarding: *Your work lives in three places* is one diagram that fits
+  without scrolling, and *Make it yours* has Light and Dark preview cards.
+- Dialogs no longer open with a definition pop-up covering them, and long
+  Settings explanations wrap instead of being cut off.
+
+### Removed
+
+The commit message box on the Changes screen, and "Suggest another". Both are
+replaced by the commit dialog.
+
+---
+
 ## 1.0.2 — 2026-09-01
 
 ### Added
