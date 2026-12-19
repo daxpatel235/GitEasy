@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { GitService } from "./gitService";
@@ -12,9 +12,12 @@ import type {
   CommitWarning,
   Comparison,
   Conflict,
+  DescribeEvent,
   DiffHunk,
+  DownloadProgress,
   Environment,
   GitIdentity,
+  LocalAiStatus,
   LocalSave,
   PushResult,
   RecentRepository,
@@ -456,6 +459,60 @@ export const tauriGitService: GitService = {
 
   async explainConflict(repo, path) {
     return call<string>("explain_conflict", { path: repo.path, file: path });
+  },
+
+  /* --- Auto commit messages (the local model) ---------------------------------------- */
+
+  async getLocalAiStatus() {
+    return call<LocalAiStatus>("local_ai_status");
+  },
+
+  async setLocalAiEnabled(enabled) {
+    await call("local_ai_set_enabled", { enabled });
+  },
+
+  async setLocalAiIdle(seconds) {
+    await call("local_ai_set_idle", { seconds });
+  },
+
+  async downloadLocalAi(models, onProgress) {
+    // Progress arrives over a channel, in order, while the command runs.
+    const channel = new Channel<DownloadProgress>();
+    channel.onmessage = onProgress;
+    await call("local_ai_download", { models, onEvent: channel });
+  },
+
+  async cancelLocalAiDownload() {
+    await call("local_ai_cancel_download");
+  },
+
+  async setLocalAiModel(id) {
+    await call("local_ai_set_model", { id });
+  },
+
+  async removeLocalAiModel(id) {
+    await call("local_ai_remove_model", { id });
+  },
+
+  async removeLocalAi() {
+    await call("local_ai_remove");
+  },
+
+  async describeChanges(repo, files, options, onEvent) {
+    const channel = new Channel<DescribeEvent>();
+    channel.onmessage = onEvent;
+    await call("describe_changes", {
+      path: repo.path,
+      files: files.map((f) => f.path),
+      avoid: options.avoid ?? [],
+      fresh: options.fresh ?? false,
+      useModel: options.useModel,
+      onEvent: channel,
+    });
+  },
+
+  async cancelDescribe() {
+    await call("cancel_describe");
   },
 
   /* --- Settings ---------------------------------------------------------------------- */
