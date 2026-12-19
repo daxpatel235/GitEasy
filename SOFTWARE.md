@@ -464,12 +464,17 @@ cd tools/commit-ai
 
 **CI.** `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and publishes nothing: typecheck and frontend build, then `cargo check --all-targets` and the unit tests on every release platform. Windows on ARM and Intel macOS are compiled but not tested, because they are cross-compiled.
 
-**Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml`. It builds six platforms one at a time:
-- macOS (Apple silicon and Intel);
-- Linux x64 and Linux ARM (on GitHub's ARM runner);
-- Windows x64 and Windows ARM (cross-compiled, NSIS only).
+**Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml` in three stages:
+1. **release** creates one **draft** release, and stops if the tag doesn't match the version in `tauri.conf.json`. A re-run reuses the draft.
+2. **build** builds all six platforms **at the same time** (about 15 minutes instead of an hour):
+   - macOS (Apple silicon and Intel);
+   - Linux x64 and Linux ARM (on GitHub's ARM runner);
+   - Windows x64 and Windows ARM (cross-compiled, NSIS only).
 
-It signs the updater artefacts and creates a **draft** release. A last job, *tidy*, then moves the macOS `.app.tar.gz` update bundles to a standing pre-release tagged `updates` and rewrites `latest.json` to point there. That leaves the release page with only installers and `latest.json`. `latest.json` must stay on the newest release, because installed copies look for it at `releases/latest/download/latest.json`.
+   Each build uploads its installers and a signature (`.sig`) beside every updater artefact. None of them writes `latest.json`.
+3. **finish** writes `latest.json` once, with `.github/scripts/latest_json.py`, from every build's signatures. It uses the same entries as 1.0.2's: `<os>-<arch>-<kind>` plus a default per platform. The script stops if any platform has no signed update. The job then moves the macOS `.app.tar.gz` bundles to the standing `updates` pre-release, and removes the bundles and `.sig` files from the release page. That leaves only installers and `latest.json`.
+
+Before parallel builds, each platform's job added its own entry to `latest.json` in turn, so builds had to run one at a time or one platform's entry could be lost. `latest.json` must stay on the newest release, because installed copies look for it at `releases/latest/download/latest.json`.
 
 The AI engine has a pinned llama.cpp build for Windows x64 and ARM, Linux x64 and ARM, and Apple silicon. Intel Macs have none, so they always use the facts-only lines.
 
