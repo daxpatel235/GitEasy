@@ -8,10 +8,14 @@ import type {
   CommitWarning,
   Comparison,
   Conflict,
+  DescribeEvent,
+  DescribeOptions,
   DiffHunk,
   DiffLine,
+  DownloadProgress,
   Environment,
   GitIdentity,
+  LocalAiStatus,
   LocalSave,
   PushResult,
   RecentRepository,
@@ -212,6 +216,42 @@ export interface GitService {
   explainChanges(repo: Repository, files: ChangedFile[]): Promise<string>;
   explainError(error: AppError): Promise<string>;
   explainConflict(repo: Repository, path: string): Promise<string>;
+
+  /* --- Auto commit messages (the local model) ------------------------------ */
+
+  /** Whether the local model is installed and switched on. */
+  getLocalAiStatus(): Promise<LocalAiStatus>;
+  setLocalAiEnabled(enabled: boolean): Promise<void>;
+  /** How long the model may be idle before it stops (seconds; 0 = never). */
+  setLocalAiIdle(seconds: number): Promise<void>;
+  /**
+   * Download the engine (if missing) and `models` by id — the model Generate
+   * uses when null. Resumes if interrupted.
+   */
+  downloadLocalAi(
+    models: string[] | null,
+    onProgress: (progress: DownloadProgress) => void,
+  ): Promise<void>;
+  /** Pause a download. It continues from the same point next time. */
+  cancelLocalAiDownload(): Promise<void>;
+  /** Use this downloaded model for Generate from now on. */
+  setLocalAiModel(id: string): Promise<void>;
+  /** Delete one downloaded model. */
+  removeLocalAiModel(id: string): Promise<void>;
+  /** Delete the engine and every model. */
+  removeLocalAi(): Promise<void>;
+  /**
+   * Write a line for each file and a subject line, streaming as they are
+   * written. Resolves when the run ends or is cancelled.
+   */
+  describeChanges(
+    repo: Repository,
+    files: ChangedFile[],
+    options: DescribeOptions,
+    onEvent: (event: DescribeEvent) => void,
+  ): Promise<void>;
+  /** Stop the run in progress. */
+  cancelDescribe(): Promise<void>;
 
   /* --- Settings ------------------------------------------------------------- */
 
@@ -577,6 +617,71 @@ const MOCK_SUGGESTIONS: CommitSuggestion[] = [
 ];
 
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The two models and the engine, with the real sizes and memory. */
+const MOCK_ENGINE_BYTES = 27_602_208;
+const MOCK_MODELS = [
+  {
+    id: "1.5b",
+    name: "GitEasy Commit 1.5B",
+    summary: "Most accurate. Best for bigger or more complex changes. About 1.5 s a file.",
+    sizeBytes: 883_968_896,
+    memoryBytes: 1_602 * 1024 * 1024,
+  },
+  {
+    id: "0.5b",
+    name: "GitEasy Commit 0.5B",
+    summary: "Fastest and smallest. Great for everyday changes and older PCs. About 0.7 s a file.",
+    sizeBytes: 319_857_024,
+    memoryBytes: 431 * 1024 * 1024,
+  },
+];
+
+const mockAi = {
+  /** Ids of the downloaded models. */
+  models: [] as string[],
+  engine: false,
+  /** The one Generate uses. */
+  active: "1.5b",
+  /** Being downloaded right now. */
+  fetching: [] as string[],
+  enabled: null as boolean | null,
+  idleSeconds: 30,
+  cancelled: false,
+  run: 0,
+  get installed() {
+    return this.engine && this.models.includes(this.active);
+  },
+};
+
+/** What the diff facts alone say about each fixture file. */
+const MOCK_FACT_LINES: Record<string, string> = {
+  "src/login.js": "Update handleLogin and import auth",
+  "src/dashboard.jsx": "Update Dashboard and import auth",
+  "src/auth.js": "Add auth with signIn, getSession and signOut",
+  "notes/todo.txt": "Revise todo text",
+  "src/legacy/session.js": "Remove session.js (24 lines)",
+};
+
+/** What the model writes for them. */
+const MOCK_MODEL_LINES: Record<string, string> = {
+  "src/login.js":
+    "Sign in through signIn from the shared auth helper instead of posting credentials with fetch directly",
+  "src/dashboard.jsx":
+    "Read the current user from getSession so Dashboard stops parsing the session cookie itself",
+  "src/auth.js":
+    "Add auth helper with signIn, getSession and signOut so every page shares one session flow",
+};
+
+/** …and when asked to write one again. */
+const MOCK_MODEL_LINES_ALT: Record<string, string> = {
+  "src/login.js":
+    "Replace the inline fetch in handleLogin with signIn so login errors come from one place",
+  "src/dashboard.jsx":
+    "Load the signed-in user with getSession and drop the hand-written cookie parsing from Dashboard",
+  "src/auth.js":
+    "Centralise sign-in, session lookup and sign-out in one auth module that login and Dashboard reuse",
+};
 
 let suggestionIndex = 0;
 
@@ -1146,6 +1251,149 @@ export const gitService: GitService = {
   async explainConflict() {
     await delay(500);
     return "Your version keeps the shorter session timeout and the lower retry limit; theirs raises both. Pick whichever matches what the team agreed — the values are independent, so you may want one from each.";
+  },
+
+  // The local model, simulated: not installed until "downloaded", then a
+  // word-by-word stream so the dialog can be worked on in a browser.
+  async getLocalAiStatus() {
+    await delay(60);
+    const active = MOCK_MODELS.find((m) => m.id === mockAi.active) ?? MOCK_MODELS[0]!;
+    const engineBytes = mockAi.engine ? 0 : MOCK_ENGINE_BYTES;
+    return {
+      supported: true,
+      installed: mockAi.installed,
+      enabled: mockAi.enabled,
+      idleSeconds: mockAi.idleSeconds,
+      modelId: active.id,
+      modelName: active.name,
+      memoryBytes: active.memoryBytes,
+      downloadBytes: engineBytes + (mockAi.models.includes(active.id) ? 0 : active.sizeBytes),
+      engineBytes,
+      installedBytes:
+        (mockAi.engine ? MOCK_ENGINE_BYTES : 0) +
+        MOCK_MODELS.filter((m) => mockAi.models.includes(m.id)).reduce((n, m) => n + m.sizeBytes, 0),
+      downloading: mockAi.fetching.length > 0,
+      models: MOCK_MODELS.map((m) => ({
+        ...m,
+        installed: mockAi.models.includes(m.id),
+        active: m.id === active.id,
+        downloading: mockAi.fetching.includes(m.id),
+        remainingBytes: mockAi.models.includes(m.id) ? 0 : m.sizeBytes,
+      })),
+    };
+  },
+
+  async setLocalAiEnabled(enabled) {
+    await delay(60);
+    mockAi.enabled = enabled;
+  },
+
+  async setLocalAiIdle(seconds) {
+    await delay(60);
+    mockAi.idleSeconds = seconds;
+  },
+
+  async downloadLocalAi(models, onProgress) {
+    mockAi.cancelled = false;
+    const ids = (models && models.length > 0 ? models : [mockAi.active]).filter(
+      (id) => !mockAi.models.includes(id),
+    );
+    const total =
+      (mockAi.engine ? 0 : MOCK_ENGINE_BYTES) +
+      MOCK_MODELS.filter((m) => ids.includes(m.id)).reduce((n, m) => n + m.sizeBytes, 0);
+    mockAi.fetching = ids;
+    const steps = 50;
+    try {
+      for (let i = 1; i <= steps; i++) {
+        await delay(60);
+        if (mockAi.cancelled) {
+          throw { kind: "invalidInput", message: "Download paused. It picks up where it stopped next time." };
+        }
+        const model = ids[Math.min(ids.length - 1, Math.floor(((i - 1) / steps) * ids.length))] ?? null;
+        onProgress({ phase: i < steps ? "model" : "verifying", model, received: (total * i) / steps, total });
+      }
+    } finally {
+      mockAi.fetching = [];
+    }
+    mockAi.engine = true;
+    mockAi.models = [...new Set([...mockAi.models, ...ids])];
+    if (!mockAi.models.includes(mockAi.active) && ids[0]) mockAi.active = ids[0];
+    mockAi.enabled = true;
+    onProgress({ phase: "done", model: null, received: total, total });
+  },
+
+  async cancelLocalAiDownload() {
+    mockAi.cancelled = true;
+  },
+
+  async setLocalAiModel(id) {
+    await delay(60);
+    mockAi.active = id;
+  },
+
+  async removeLocalAiModel(id) {
+    await delay(200);
+    mockAi.models = mockAi.models.filter((m) => m !== id);
+    if (mockAi.models.length === 0) mockAi.engine = false;
+  },
+
+  async removeLocalAi() {
+    await delay(200);
+    mockAi.models = [];
+    mockAi.engine = false;
+  },
+
+  async describeChanges(_repo, files, options, onEvent) {
+    const run = ++mockAi.run;
+    const live = () => run === mockAi.run;
+    const useModel = options.useModel && mockAi.installed && mockAi.enabled !== false;
+
+    onEvent({
+      type: "drafts",
+      files: files.map((f) => ({
+        path: f.path,
+        description: MOCK_FACT_LINES[f.path] ?? `Edit ${f.path.split("/").pop()} (+${f.additions} −${f.deletions})`,
+        needsModel: useModel,
+      })),
+    });
+    onEvent({
+      type: "engine",
+      state: !options.useModel || mockAi.enabled === false ? "off" : mockAi.installed ? "starting" : "missing",
+      message: null,
+    });
+
+    if (useModel) {
+      await delay(500);
+      onEvent({ type: "engine", state: "ready", message: null });
+    }
+
+    for (const file of files) {
+      if (!live()) return;
+      const fallback = MOCK_FACT_LINES[file.path] ?? `Edit ${file.path.split("/").pop()}`;
+
+      if (!useModel) {
+        onEvent({ type: "fileDone", path: file.path, description: fallback, source: "facts" });
+        continue;
+      }
+
+      const line = options.fresh
+        ? MOCK_MODEL_LINES_ALT[file.path] ?? fallback
+        : MOCK_MODEL_LINES[file.path] ?? fallback;
+      onEvent({ type: "fileStart", path: file.path });
+      await delay(350);
+      for (const word of line.split(" ")) {
+        if (!live()) return;
+        await delay(45);
+        onEvent({ type: "fileText", path: file.path, text: `${word} ` });
+      }
+      onEvent({ type: "fileDone", path: file.path, description: line, source: "model" });
+    }
+
+    if (live()) onEvent({ type: "finished" });
+  },
+
+  async cancelDescribe() {
+    mockAi.run += 1;
   },
 
   async getSettings() {
