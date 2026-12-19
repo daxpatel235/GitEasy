@@ -61,9 +61,9 @@ export function FileList({
   return (
     <div className="overflow-hidden rounded-card border border-line bg-surface/60">
       {selectable && onToggleAll && (
-        <div className="flex items-center gap-[10px] border-b border-line bg-surface-alt/60 px-3 py-[7px]">
+        <div className="flex items-center gap-[11px] border-b border-line bg-surface-alt/60 px-3 py-[9px]">
           <Tick checked={allStaged} indeterminate={stagedCount > 0 && !allStaged} onChange={() => onToggleAll(!allStaged)} />
-          <span className="text-[12.5px] text-muted">
+          <span className="text-[13.5px] text-muted">
             {stagedCount === 0
               ? "Nothing ticked — tick the files you want to commit"
               : `${stagedCount} of ${files.length} ticked for the next commit`}
@@ -121,7 +121,7 @@ const FileRow = memo(function FileRow({
   return (
     <div className={open ? "row-contain" : "row-skip row-contain"}>
       <div
-        className={`group flex w-full items-center gap-[10px] px-3 py-[9px] transition-colors duration-150 hover:bg-surface-alt ${
+        className={`group flex w-full items-center gap-[11px] px-3 py-[10px] transition-colors duration-150 hover:bg-surface-alt ${
           divided ? "border-t border-line-soft" : ""
         } ${open ? "bg-surface-alt" : ""} ${
           selectable && !file.staged ? "opacity-55" : ""
@@ -139,14 +139,14 @@ const FileRow = memo(function FileRow({
         >
           <span
             title={STATUS_LABEL[file.status]}
-            className={`w-[13px] flex-none text-center font-mono text-xs font-medium ${STATUS_COLOR[file.status]}`}
+            className={`w-[15px] flex-none text-center font-mono text-[13.5px] font-bold ${STATUS_COLOR[file.status]}`}
           >
             {STATUS_LETTER[file.status]}
           </span>
 
           <FilePath path={file.path} />
 
-          <span className="ml-auto flex-none font-mono text-2xs tabular-nums text-faint">
+          <span className="ml-auto flex-none font-mono text-[13px] font-semibold tabular-nums text-faint">
             {file.additions > 0 && <span className="text-added">+{file.additions}</span>}
             {file.deletions > 0 && <span className="text-deleted"> −{file.deletions}</span>}
           </span>
@@ -225,20 +225,20 @@ function Tick({
       aria-checked={indeterminate ? "mixed" : checked}
       aria-label={label ? `Include ${label} in the next commit` : "Include everything"}
       onClick={onChange}
-      className={`grid h-[15px] w-[15px] flex-none place-items-center rounded-[4px] border transition-colors ${
+      className={`grid h-[19px] w-[19px] flex-none place-items-center rounded-[5px] border-[1.5px] transition-colors ${
         checked || indeterminate ? "border-accent bg-accent" : "border-line hover:border-muted"
       }`}
     >
       {indeterminate ? (
-        <span className="h-[2px] w-[7px] rounded-full bg-accent-ink" />
+        <span className="h-[2.5px] w-[9px] rounded-full bg-accent-ink" />
       ) : (
         checked && (
-          <svg viewBox="0 0 12 12" className="h-[10px] w-[10px] text-accent-ink">
+          <svg viewBox="0 0 12 12" className="h-[13px] w-[13px] text-accent-ink">
             <path
               d="m2.5 6.2 2.3 2.3L9.5 3.8"
               fill="none"
               stroke="currentColor"
-              strokeWidth={2}
+              strokeWidth={2.2}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
@@ -253,7 +253,7 @@ function Tick({
 function FilePath({ path }: { path: string }) {
   const cut = path.lastIndexOf("/") + 1;
   return (
-    <span className="truncate font-mono text-[12.5px]">
+    <span className="truncate font-mono text-[13.5px]">
       <span className="text-faint">{path.slice(0, cut)}</span>
       {path.slice(cut)}
     </span>
