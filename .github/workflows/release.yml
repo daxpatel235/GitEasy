@@ -140,7 +140,9 @@ jobs:
       # Tauri's Linux dependencies. WebKitGTK is the webview; the rest are what
       # the AppImage and .deb bundlers need. Ubuntu 22.04 is used rather than
       # 24.04 because it links against an older glibc, so the binary runs on
-      # more distributions.
+      # more distributions. xdg-utils is named explicitly: the AppImage bundles
+      # /usr/bin/xdg-open (to open links in the browser), and the ARM runner,
+      # unlike the x64 one, does not come with it.
       - name: Install Linux dependencies
         if: startsWith(matrix.platform, 'ubuntu-')
         run: |
@@ -155,7 +157,8 @@ jobs:
             file \
             libssl-dev \
             libgtk-3-dev \
-            libayatana-appindicator3-dev
+            libayatana-appindicator3-dev \
+            xdg-utils
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -194,7 +197,6 @@ jobs:
           # Each build uploads its installers and a .sig beside every updater
           # artefact; `finish` turns the signatures into latest.json.
           includeUpdaterJson: false
-          uploadUpdaterSignatures: true
 
   # latest.json must stay on this release: every installed copy looks for it
   # at releases/latest/download/latest.json, and that address is built into
