@@ -56,10 +56,19 @@ jobs:
             target: x86_64-unknown-linux-gnu
             name: Linux
             test: true
+          - platform: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            name: Linux (ARM)
+            test: true
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             name: Windows
             test: true
+          # Cross-compiled, as the release does; its tests cannot run on x64.
+          - platform: windows-latest
+            target: aarch64-pc-windows-msvc
+            name: Windows (ARM)
+            test: false
 
     name: Rust · ${{ matrix.name }}
     runs-on: ${{ matrix.platform }}
@@ -69,7 +78,7 @@ jobs:
 
       # The same packages the release installs.
       - name: Install Linux dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: startsWith(matrix.platform, 'ubuntu-')
         run: |
           sudo apt-get update
           sudo apt-get install -y \
