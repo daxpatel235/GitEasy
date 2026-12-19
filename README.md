@@ -33,7 +33,14 @@ What changed in each version is in the [changelog](CHANGELOG.md).
 
 ### On your computer
 
-**Changes** — See every edited, added, deleted and renamed file at a glance. Tick the ones that belong together and commit just those, so one commit means one idea. Read the changed lines in place. Conventional-commit prefixes are one click away, and per-file discard is there when an experiment didn't work out.
+**Changes** — See every edited, added, deleted and renamed file at a glance. Tick the ones that belong together and commit just those, so one commit means one idea. Read the changed lines in place, and discard a single file when an experiment didn't work out.
+
+**Commit** — Pressing Commit opens a dialog with a line for every ticked file, taken from its changes. Press **Generate** and an on-device model writes a fuller line for each, streamed in as it is written. Every line has **Edit** and **Write again**. The message is stored the way GitHub shows it, one `path: description` line per file:
+
+```text
+src/api/client.ts: Retry the request once after refreshSession renews an expired token instead of throwing AuthError on 401
+src/auth/session.ts: Add refreshSession that exchanges the refresh token for a new access token
+```
 
 **History** — Every commit on the branch, searchable and filterable. Revert a commit, copy one onto your branch, or open it on GitHub.
 
@@ -71,12 +78,40 @@ One confirmation, at the moment it means something. No separate "you're all set"
 
 ---
 
+## Auto commit messages
+
+The per-file lines are written by a small model that runs on your computer's **CPU** — no GPU, no account, no API key, and your code never leaves the machine. There are two, both Qwen2.5-Coder fine-tuned for this one job ([GitEasy-Commit on Hugging Face](https://huggingface.co/daxpatel235/GitEasy-Commit)), run by the llama.cpp engine. Have either or both, and switch any time:
+
+| Model | Best for | Download | Memory while writing | Per file |
+| ----- | -------- | -------- | -------------------- | -------- |
+| **GitEasy Commit 1.5B** | The most accurate lines; bigger or more complex changes | 843 MB, once | about 1.6 GB | about 1.5 s |
+| **GitEasy Commit 0.5B** | The fastest and smallest; everyday changes and older PCs | 305 MB, once | about 430 MB | about 0.7 s |
+
+On a 200-commit test, fine-tuning took the share of lines of the right length (10–20 words) from 54.5% for the stock 1.5B model to 96.5% (1.5B) and 97.5% (0.5B), and every line passed the checks below.
+
+- **The models are not in the installer**, so the installer stays small and updates do not re-download them.
+- **Setup offers them.** After the files are installed, the Windows setup shows an *Auto commit messages* page with a tick-box for each model and a line on what it is for (1.5B is ticked by default). The same page shows the download's progress, checks it, and offers **Retry** if anything goes wrong — or press **Download later**. Updates never show this page.
+- **Or download them in the app**: from **Settings → Commit messages**, or from the model picker in the commit dialog. Every download resumes if interrupted — one paused in setup carries on in the app — and is checked against a SHA-256 before it is ever run.
+- **The model only runs when you click Generate.** It stops when it has been idle for the time you choose in Settings (30 seconds by default), when GitEasy is minimised and nothing is being written, and when GitEasy closes, so it holds no memory the rest of the time.
+- **Accuracy over fluency.** Every file's diff is read first for facts that are certainly true — functions added or removed, imports, dependency versions, settings, headings. The model is given those facts and writes one line; a line is thrown away if it is vague, repeats another file's line, or names anything that is not in the diff. Lockfiles, images, deletions, renames and dependency bumps are described from the facts alone, because there the facts are the whole story.
+- **Without the model** — not downloaded yet, switched off, or on an Intel Mac, where llama.cpp has no CPU build — every line is still written, from the facts.
+
+| Where | What |
+| ----- | ---- |
+| Windows | `%APPDATA%\GitEasy\local-ai\` |
+| macOS | `~/Library/Application Support/GitEasy/local-ai/` |
+| Linux | `~/.local/share/GitEasy/local-ai/` |
+
+Remove a model from **Settings → Commit messages**. Uninstalling on Windows asks whether to delete the models too.
+
+---
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |
 | -------- | ------ |
 | `Ctrl + K` | Command palette |
-| `Ctrl + Enter` | Commit |
+| `Ctrl + Enter` | Commit — opens the commit dialog; again to commit |
 | `Ctrl + Shift + P` | Push |
 | `Ctrl + Shift + L` | Pull |
 | `Ctrl + B` | New branch |
@@ -104,7 +139,7 @@ That's 14 palettes × 2 modes × 7 fonts before custom accents, and every palett
 GitEasy is local-first and quiet by design.
 
 - Every local Git operation works with **no internet connection**. Committing, branching, history, the shelf — all of it.
-- Only GitHub operations need the network.
+- Only GitHub operations need the network — and the one-time download of a commit-message model, if you choose one. The models themselves run offline.
 - **Your password is never asked for or stored.** Signing in opens GitHub in your real browser through the official GitHub CLI, which keeps the token in your operating system's keychain. GitEasy only ever asks it who you are.
 - No telemetry, no analytics, no phoning home.
 - Git stays the source of truth for your repository. GitEasy's own database holds nothing but your project list and preferences.
