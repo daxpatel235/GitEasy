@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { ArrowDownIcon, ArrowUpIcon, ChangesIcon, CheckIcon } from "@/components/Icons";
 import { Stagger } from "./OnboardingShell";
 
@@ -5,10 +6,11 @@ import { Stagger } from "./OnboardingShell";
  * The one concept worth a screen: where work lives, and what moves it.
  *
  * This is an explanation, not a question. There is no choice to make between
- * working "locally" or "in the cloud" — Git always does both, and presenting
- * it as a preference would teach the wrong model on the first screen. So the
- * step simply draws the three places a file can be and names the two verbs
- * that move it between them, which is the whole mental model.
+ * working "locally" or "in the cloud": Git always does both, and presenting it
+ * as a preference would teach the wrong model on the first screen. So the step
+ * draws the three places a file can be, left to right, with the two verbs that
+ * move it between them on the arrows — the whole mental model in one picture,
+ * small enough to fit any window without scrolling.
  */
 export function HowItWorksStep({ onNext }: { onNext: () => void }) {
   return (
@@ -17,64 +19,47 @@ export function HowItWorksStep({ onNext }: { onNext: () => void }) {
         <h1 className="display text-[30px] font-semibold leading-tight">
           Your work lives in three places
         </h1>
-        <p className="mt-3 max-w-[500px] text-[16px] leading-relaxed text-muted">
-          That is the whole idea. Understand this one picture and the rest of Git stops being
-          mysterious.
+        <p className="mt-3 max-w-[520px] text-[16px] leading-relaxed text-muted">
+          Understand this one picture and the rest of Git stops being mysterious.
         </p>
       </Stagger>
 
-      <div className="mt-8 flex flex-col gap-[10px]">
-        <Stagger delay={130}>
+      <Stagger delay={140} className="mt-8">
+        <div className="grid grid-cols-[1fr_auto_1fr_auto_1fr] items-stretch">
           <Place
-            icon={<ChangesIcon className="h-[20px] w-[20px]" />}
+            icon={<ChangesIcon className="h-[19px] w-[19px]" />}
             tone="neutral"
-            step="1"
-            title="The folder you edit"
-            body="Your files, exactly as they are right now. GitEasy watches them and lists what you changed — but does nothing else until you say so."
+            title="Your folder"
+            body="The files you are editing right now."
           />
-        </Stagger>
-
-        <Stagger delay={200}>
-          <Connector label="Commit" description="records a snapshot" />
-        </Stagger>
-
-        <Stagger delay={260}>
+          <Arrow verb="Commit" />
           <Place
-            icon={<CheckIcon className="h-[20px] w-[20px]" />}
+            icon={<CheckIcon className="h-[19px] w-[19px]" />}
             tone="accent"
-            step="2"
             title="This computer"
-            body="A permanent, private history of every snapshot you took. Nobody else can see it, you can go back to any point in it, and you can do this as often as you like."
+            body="Private snapshots you can always go back to."
           />
-        </Stagger>
-
-        <Stagger delay={330}>
-          <Connector label="Push" description="uploads those snapshots" />
-        </Stagger>
-
-        <Stagger delay={390}>
+          <Arrow verb="Push" />
           <Place
-            icon={<ArrowUpIcon className="h-[20px] w-[20px]" />}
+            icon={<ArrowUpIcon className="h-[19px] w-[19px]" />}
             tone="warn"
-            step="3"
             title="GitHub"
-            body="The shared copy, and your backup. Once work reaches here your team — or the world — can see it, so GitEasy always shows you exactly what is about to go up first."
+            body="The shared copy your team sees, and your backup."
           />
-        </Stagger>
-      </div>
+        </div>
+      </Stagger>
 
-      <Stagger delay={470} className="mt-7">
-        <div className="flex items-start gap-3 rounded-card border border-line-soft bg-surface/40 px-4 py-[13px] backdrop-blur-xl">
-          <ArrowDownIcon className="mt-[2px] h-[17px] w-[17px] flex-none text-muted" />
+      <Stagger delay={260} className="mt-4">
+        <div className="flex items-center gap-3 rounded-card border border-line-soft bg-surface/50 px-4 py-[11px] backdrop-blur-xl">
+          <ArrowDownIcon className="h-[16px] w-[16px] flex-none text-muted" />
           <p className="text-[13.5px] leading-relaxed text-muted">
-            It runs the other way too. <span className="font-medium text-content">Pull</span>{" "}
-            brings other people&rsquo;s work down from GitHub into your folder. Do it before you
-            start and you will rarely hit a problem.
+            <span className="font-semibold text-content">Pull</span> goes the other way: it brings
+            other people&rsquo;s work from GitHub into your folder.
           </p>
         </div>
       </Stagger>
 
-      <Stagger delay={550} className="mt-7">
+      <Stagger delay={360} className="mt-8">
         <button
           type="button"
           onClick={onNext}
@@ -93,50 +78,47 @@ export function HowItWorksStep({ onNext }: { onNext: () => void }) {
 function Place({
   icon,
   tone,
-  step,
   title,
   body,
 }: {
-  icon: React.ReactNode;
+  icon: ReactNode;
   tone: "neutral" | "accent" | "warn";
-  step: string;
   title: string;
   body: string;
 }) {
   const styles = {
     neutral: { ring: "border-line", chip: "bg-surface-alt text-muted" },
-    accent: { ring: "border-accent/35", chip: "bg-accent/15 text-accent" },
-    warn: { ring: "border-modified/40", chip: "bg-modified/15 text-modified" },
+    accent: { ring: "border-accent/40", chip: "bg-accent/15 text-accent" },
+    warn: { ring: "border-modified/45", chip: "bg-modified/15 text-modified" },
   }[tone];
 
   return (
     <div
-      className={`flex items-start gap-4 rounded-card border ${styles.ring} bg-surface/60 p-[18px] backdrop-blur-xl`}
+      className={`flex flex-col items-center rounded-card border ${styles.ring} bg-surface/60 px-3 pb-4 pt-5 text-center backdrop-blur-xl`}
     >
-      <span className={`grid h-11 w-11 flex-none place-items-center rounded-xl ${styles.chip}`}>
-        {icon}
-      </span>
-
-      <div className="min-w-0">
-        <div className="flex items-baseline gap-2">
-          <span className="font-mono text-[12px] text-faint">{step}</span>
-          <span className="text-[17px] font-semibold">{title}</span>
-        </div>
-        <p className="mt-[5px] text-[14px] leading-relaxed text-muted">{body}</p>
-      </div>
+      <span className={`grid h-11 w-11 place-items-center rounded-xl ${styles.chip}`}>{icon}</span>
+      <span className="mt-3 text-[15.5px] font-semibold">{title}</span>
+      <p className="mt-[5px] text-[13px] leading-snug text-muted">{body}</p>
     </div>
   );
 }
 
-/** The verb between two places, drawn as an arrow rather than described. */
-function Connector({ label, description }: { label: string; description: string }) {
+/** The verb that moves work from one place to the next, on the arrow itself. */
+function Arrow({ verb }: { verb: string }) {
   return (
-    <div className="flex items-center gap-3 pl-[22px]">
-      <span className="h-[18px] w-[2px] flex-none rounded-full bg-line" />
-      <span className="inline-flex items-center gap-2 rounded-full border border-line-soft bg-surface/70 px-3 py-[3px] backdrop-blur-xl">
-        <span className="text-[13px] font-semibold text-content">{label}</span>
-        <span className="text-[12.5px] text-faint">{description}</span>
-      </span>
+    <div className="flex w-[74px] flex-col items-center justify-center gap-[6px] px-1">
+      <span className="text-[12.5px] font-semibold text-content">{verb}</span>
+      <svg viewBox="0 0 60 10" className="h-[10px] w-full text-faint" aria-hidden>
+        <path d="M1 5h54" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+        <path
+          d="M50 1l5 4-5 4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
     </div>
   );
 }
