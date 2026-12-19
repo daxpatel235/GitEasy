@@ -47,12 +47,18 @@ export function Modal({
 }: ModalProps) {
   const panel = useRef<HTMLDivElement>(null);
 
-  // Move focus into the dialog so keyboard users are not left behind it.
+  // Move focus into the dialog so keyboard users are not left behind it: to
+  // what the dialog marks with `data-autofocus`, else its first field or
+  // button. The `?` term explainers are skipped, or the dialog would open with
+  // a definition covering it.
   useEffect(() => {
-    const target = panel.current?.querySelector<HTMLElement>(
-      "[data-autofocus], button, input, textarea, select",
-    );
-    target?.focus();
+    const root = panel.current;
+    const target =
+      root?.querySelector<HTMLElement>("[data-autofocus]") ??
+      root?.querySelector<HTMLElement>(
+        "input, textarea, select, button:not([data-explain]):not([disabled])",
+      );
+    target?.focus({ preventScroll: true });
   }, []);
 
   useEffect(() => {
