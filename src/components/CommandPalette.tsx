@@ -109,7 +109,7 @@ export function CommandPalette({
             aria-label="Search commands"
             // eslint-disable-next-line jsx-a11y/no-autofocus
             autoFocus
-            className="flex-1 bg-transparent py-[14px] text-[15px] placeholder:text-faint focus:outline-none"
+            className="flex-1 bg-transparent py-[14px] text-[15px] placeholder:text-faint focus:outline-none focus-visible:ring-0 focus-visible:ring-offset-0"
           />
           <kbd className="flex-none rounded border border-line-soft px-[6px] py-[2px] font-mono text-2xs text-faint">
             Esc
