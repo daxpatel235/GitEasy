@@ -33,8 +33,13 @@ export function Explain({
         onClick={() => setOpen((v) => !v)}
         onMouseEnter={() => setOpen(true)}
         onMouseLeave={() => setOpen(false)}
-        onFocus={() => setOpen(true)}
+        // Only when the user tabbed here: a dialog that moves focus on opening
+        // must not open a definition over its own content.
+        onFocus={(e) => {
+          if (e.currentTarget.matches(":focus-visible")) setOpen(true);
+        }}
         onBlur={() => setOpen(false)}
+        data-explain=""
         className="grid h-[15px] w-[15px] flex-none place-items-center rounded-full border border-line-soft text-[10px] font-semibold leading-none text-faint transition-colors hover:border-accent hover:text-accent"
       >
         ?
