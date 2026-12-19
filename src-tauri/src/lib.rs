@@ -11,12 +11,24 @@ mod error;
 mod exec;
 mod git;
 mod github;
-mod models;
+// Public so `examples/commit_eval.rs` — the accuracy test and the fine-tuning
+// data builder — runs exactly the code the app ships.
+pub mod local_ai;
+pub mod models;
 mod store;
 mod watcher;
 
 use commands::AppState;
 use store::Store;
+
+/// The setup's model download — see `main.rs`. `models` are the ids ticked on
+/// the setup page (the default model when none). Returns the exit code.
+pub fn download_model_for_setup(status_file: Option<String>, models: Vec<String>) -> i32 {
+    match status_file {
+        Some(path) => local_ai::install::download_for_setup(std::path::PathBuf::from(path), models),
+        None => 2,
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -36,6 +48,8 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(AppState::new(store))
+        // The commit-message model is not loaded here: it starts when the
+        // person clicks Generate, and stops when idle, minimised or closed.
         .invoke_handler(tauri::generate_handler![
             // Environment, identity, authentication
             commands::environment,
@@ -141,12 +155,45 @@ pub fn run() {
             commands::explain_changes,
             commands::explain_error,
             commands::explain_conflict,
+            // Auto commit messages
+            commands::local_ai_status,
+            commands::local_ai_set_enabled,
+            commands::local_ai_set_idle,
+            commands::local_ai_download,
+            commands::local_ai_cancel_download,
+            commands::local_ai_set_model,
+            commands::local_ai_remove_model,
+            commands::local_ai_remove,
+            commands::describe_changes,
+            commands::cancel_describe,
             // Settings
             commands::get_settings,
             commands::set_setting,
             // Misc
             commands::open_folder,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running GitEasy");
+        .build(tauri::generate_context!())
+        .expect("error while running GitEasy")
+        .run(|app, event| match event {
+            // The local model must never outlive the app: it holds up to
+            // 1.6 GB of memory while it runs.
+            tauri::RunEvent::Exit => local_ai::server::shutdown_for_exit(),
+            // Minimised: give the memory back, unless a line is being written
+            // (then the idle timer stops it once that is done).
+            tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Resized(_),
+                ..
+            } => {
+                use tauri::Manager;
+                let minimised = app
+                    .get_webview_window(&label)
+                    .and_then(|window| window.is_minimized().ok())
+                    .unwrap_or(false);
+                if minimised {
+                    std::thread::spawn(local_ai::server::stop_if_idle);
+                }
+            }
+            _ => {}
+        });
 }
