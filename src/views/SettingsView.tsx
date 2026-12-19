@@ -3,6 +3,7 @@ import { ThemeSection } from "@/components/settings/ThemeSection";
 import {
   AboutSection,
   AccountSection,
+  CommitMessagesSection,
   GitSection,
   RemotesSection,
   RepositorySection,
@@ -17,6 +18,7 @@ const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: "repository", label: "Project" },
   { id: "remotes", label: "Remotes" },
   { id: "git", label: "Behaviour" },
+  { id: "commits", label: "Commit messages" },
   { id: "account", label: "Account" },
   { id: "theme", label: "Theme" },
   { id: "shortcuts", label: "Shortcuts" },
@@ -28,6 +30,8 @@ const SUBTITLES: Record<SettingsSection, string> = {
   repository: "The project GitEasy is currently working with.",
   remotes: "Servers holding a copy of this project.",
   git: "What GitEasy does for you automatically, and what it warns you about.",
+  commits:
+    "How the line for each file is written: the local model, when it runs, and when it stops to free memory.",
   account: "Your GitHub sign-in. Optional — everything local works without it.",
   theme: "Choose how GitEasy looks. Changes apply straight away.",
   shortcuts: "Every keyboard shortcut in the app.",
@@ -81,15 +85,18 @@ export function SettingsView({
   return (
     <div className="flex flex-col gap-7">
       {/*
-        Heading row: the oversized section name on the left, the section nav on
-        the right — the landing pattern for every Settings page.
+        Heading: the section name and what it is for, then the section nav —
+        the landing pattern for every Settings page.
       */}
-      <div className="flex flex-col gap-6 border-b border-line-soft pb-6">
+      <div className="flex flex-col gap-5 border-b border-line-soft pb-5">
+        {/* The same size and spacing as every other screen's PageHeader. */}
         <div>
-          <h1 className="display text-[44px] font-semibold leading-none tracking-[-0.03em]">
+          <h1 className="display text-[26px] font-semibold leading-tight">
             {SECTIONS.find((s) => s.id === section)?.label}
           </h1>
-          <p className="mt-3 max-w-[56ch] text-[15px] text-muted">{SUBTITLES[section]}</p>
+          <p className="mt-[6px] max-w-[62ch] text-[14px] leading-relaxed text-muted">
+            {SUBTITLES[section]}
+          </p>
         </div>
 
         <nav className="flex flex-wrap gap-4" aria-label="Settings sections">
@@ -126,6 +133,9 @@ export function SettingsView({
         <RemotesSection remotes={remotes} onAdd={onAddRemote} onRemove={onRemoveRemote} />
       )}
       {section === "git" && <GitSection behaviour={behaviour} onChange={onBehaviourChange} />}
+      {section === "commits" && (
+        <CommitMessagesSection behaviour={behaviour} onChange={onBehaviourChange} />
+      )}
       {section === "account" && (
         <AccountSection
           account={account}
