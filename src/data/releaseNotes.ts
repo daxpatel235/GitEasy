@@ -28,6 +28,33 @@ export interface Highlight {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.1.0",
+    date: "2026-12-19",
+    headline: "Commit messages written on your computer, one line for every file.",
+    highlights: [
+      {
+        icon: "sparkle",
+        title: "A line for every file",
+        body: "Commit now opens a dialog with a line for each file you ticked. Press Generate and a small AI model writes a fuller description of each change, which you can edit or have written again.",
+      },
+      {
+        icon: "shield",
+        title: "It runs on your computer",
+        body: "The model works offline on your CPU, so your code never leaves the machine. Pick GitEasy Commit 1.5B for the most accurate lines or 0.5B for speed, under Settings → Commit messages.",
+      },
+      {
+        icon: "bolt",
+        title: "Only while it is needed",
+        body: "The model starts when you press Generate and stops when it has been idle for the time you choose, when GitEasy is minimised, and when it closes, so the memory comes back.",
+      },
+      {
+        icon: "brush",
+        title: "Easier to read",
+        body: "Slightly larger text, bigger tick boxes, a sidebar you can drag wider or narrower, and a clearer start-up guide.",
+      },
+    ],
+  },
+  {
     version: "1.0.2",
     date: "2026-09-01",
     headline: "Better commit messages, and GitEasy remembers where you were.",
