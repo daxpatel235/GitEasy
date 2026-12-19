@@ -34,7 +34,9 @@ export function SettingsRow({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[16px] font-medium text-content">{title}</span>
         {subtitle && (
-          <span className="mt-[2px] block truncate text-[14px] text-muted">{subtitle}</span>
+          // Wraps rather than truncates: these lines explain what a setting
+          // does, and a cut-off warning is worse than a taller row.
+          <span className="mt-[2px] block text-[14px] leading-snug text-muted">{subtitle}</span>
         )}
       </span>
 
