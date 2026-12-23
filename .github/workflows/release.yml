@@ -149,18 +149,22 @@ jobs:
       # once), so there is no shared file for them to race on.
       #
       # `test`: the unit tests run before building wherever the runner can
-      # run that platform's code. Intel macOS and Windows ARM are
-      # cross-compiled, so their code is compiled (by the build) but cannot run.
+      # run that platform's code. Windows ARM is cross-compiled, so its code
+      # is compiled (by the build) but cannot run.
+      #
+      # The two Macs come from different pools, so one busy pool cannot hold
+      # up both: Apple silicon on macos-15 (the default macos-latest pool is
+      # the busiest), Intel on a real Intel Mac.
       matrix:
         include:
-          - platform: macos-latest
+          - platform: macos-15
             target: aarch64-apple-darwin
             name: macOS (Apple silicon)
             test: true
-          - platform: macos-latest
+          - platform: macos-26-intel
             target: x86_64-apple-darwin
             name: macOS (Intel)
-            test: false
+            test: true
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             name: Linux
