@@ -3,7 +3,7 @@
 Strict checks for a release, so a mistake stops it before anything is built
 or uploaded.
 
-Two modes:
+Four modes:
 
   check_release.py --tag v1.2.0
       Before building. Every place the version is written agrees with the
@@ -11,9 +11,15 @@ Two modes:
       temporary test code is left in. Run it locally before pushing a tag:
       it reads only the working folder.
 
+  check_release.py --bundle out --platform "Linux (ARM)" --version 1.2.0
+      Right after one platform builds. Its folder holds exactly the files
+      that platform must produce: installers, update bundles, signatures.
+
+  check_release.py --files dist --version 1.2.0
+      Before publishing. The folder holds exactly every platform's files.
+
   check_release.py --assets release.json --version 1.2.0
-      After every platform has built. Every installer for every platform is
-      on the release, so nobody finds their download missing.
+      After publishing the draft. Every installer is on the release.
 
 Exits non-zero, with one line per problem, if anything is wrong.
 Standard library only, and Python 3.8+ (the Ubuntu 22.04 runner has 3.10,
@@ -29,23 +35,49 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
-# Every installer the release must carry, per platform. `{v}` is the version.
-INSTALLERS = {
-    "Windows x64": ["GitEasy_{v}_x64-setup.exe", "GitEasy_{v}_x64_en-US.msi"],
-    "Windows ARM": ["GitEasy_{v}_arm64-setup.exe"],
-    "macOS Apple silicon": ["GitEasy_{v}_aarch64.dmg"],
-    "macOS Intel": ["GitEasy_{v}_x64.dmg"],
-    "Linux x64": [
-        "GitEasy_{v}_amd64.AppImage",
-        "GitEasy_{v}_amd64.deb",
-        "GitEasy-{v}-1.x86_64.rpm",
-    ],
-    "Linux ARM": [
-        "GitEasy_{v}_aarch64.AppImage",
-        "GitEasy_{v}_arm64.deb",
-        "GitEasy-{v}-1.aarch64.rpm",
-    ],
+# What each platform's build must produce, keyed by the build's name in
+# release.yml. `{v}` is the version.
+#   installers  what people download from the release page
+#   updates     what the in-app updater downloads; each has a `.sig` beside it
+#               (an installer can be both)
+PLATFORMS = {
+    "Windows": {
+        "installers": ["GitEasy_{v}_x64-setup.exe", "GitEasy_{v}_x64_en-US.msi"],
+        "updates": ["GitEasy_{v}_x64-setup.exe", "GitEasy_{v}_x64_en-US.msi"],
+    },
+    "Windows (ARM)": {
+        "installers": ["GitEasy_{v}_arm64-setup.exe"],
+        "updates": ["GitEasy_{v}_arm64-setup.exe"],
+    },
+    "macOS (Apple silicon)": {
+        "installers": ["GitEasy_{v}_aarch64.dmg"],
+        "updates": ["GitEasy_aarch64.app.tar.gz"],
+    },
+    "macOS (Intel)": {
+        "installers": ["GitEasy_{v}_x64.dmg"],
+        "updates": ["GitEasy_x64.app.tar.gz"],
+    },
+    "Linux": {
+        "installers": ["GitEasy_{v}_amd64.AppImage", "GitEasy_{v}_amd64.deb", "GitEasy-{v}-1.x86_64.rpm"],
+        "updates": ["GitEasy_{v}_amd64.AppImage", "GitEasy_{v}_amd64.deb", "GitEasy-{v}-1.x86_64.rpm"],
+    },
+    "Linux (ARM)": {
+        "installers": ["GitEasy_{v}_aarch64.AppImage", "GitEasy_{v}_arm64.deb", "GitEasy-{v}-1.aarch64.rpm"],
+        "updates": ["GitEasy_{v}_aarch64.AppImage", "GitEasy_{v}_arm64.deb", "GitEasy-{v}-1.aarch64.rpm"],
+    },
 }
+
+
+def platform_files(platform: str, version: str) -> set:
+    """Every file one platform's build must produce, signatures included."""
+    spec = PLATFORMS[platform]
+    files = {name.format(v=version) for name in spec["installers"] + spec["updates"]}
+    files |= {name.format(v=version) + ".sig" for name in spec["updates"]}
+    return files
+
+
+def all_installers(version: str) -> list:
+    return [name.format(v=version) for spec in PLATFORMS.values() for name in spec["installers"]]
 
 # Left in by hand while testing; never part of a release.
 TEMPORARY_MARKERS = ["TEMP-TEST", "TEMP: delete"]
@@ -115,35 +147,67 @@ def check_source(tag: str) -> list:
     return problems
 
 
+def exact(folder: str, expected: set, what: str) -> list:
+    """`folder` holds exactly `expected`, and none of it is empty."""
+    path = pathlib.Path(folder)
+    if not path.is_dir():
+        return [f"{folder} does not exist"]
+    found = {f.name for f in path.iterdir() if f.is_file()}
+    problems = [f"{what}: {name} is missing" for name in sorted(expected - found)]
+    problems += [f"{what}: {name} was not expected" for name in sorted(found - expected)]
+    problems += [f"{what}: {f.name} is empty" for f in path.iterdir() if f.is_file() and f.stat().st_size == 0]
+    return problems
+
+
+def check_bundle(folder: str, platform: str, version: str) -> list:
+    if platform not in PLATFORMS:
+        return [f"unknown platform {platform!r}; known: {', '.join(PLATFORMS)}"]
+    return exact(folder, platform_files(platform, version), platform)
+
+
+def check_files(folder: str, version: str) -> list:
+    expected = set()
+    for platform in PLATFORMS:
+        expected |= platform_files(platform, version)
+    return exact(folder, expected, "release files")
+
+
 def check_assets(release_file: str, version: str) -> list:
     release = json.loads(pathlib.Path(release_file).read_text(encoding="utf-8"))
     names = {asset["name"] for asset in release.get("assets", [])}
-    problems = []
-    for platform, files in INSTALLERS.items():
-        for pattern in files:
-            name = pattern.format(v=version)
-            if name not in names:
-                problems.append(f"{platform}: {name} is missing from the release")
-    return problems
+    return [f"{name} is missing from the release" for name in all_installers(version) if name not in names]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tag", help="the release tag, e.g. v1.2.0")
+    parser.add_argument("--bundle", help="one platform's build output folder, with --platform")
+    parser.add_argument("--platform", help="the build's name, e.g. 'Linux (ARM)'")
+    parser.add_argument("--files", help="the folder holding every platform's files")
     parser.add_argument("--assets", help="a release's JSON from the GitHub API")
-    parser.add_argument("--version", help="the version, with --assets")
+    parser.add_argument("--version", help="the version, with --bundle, --files or --assets")
     args = parser.parse_args()
 
-    if args.assets:
-        if not args.version:
-            parser.error("--assets needs --version")
+    if (args.bundle or args.files or args.assets) and not args.version:
+        parser.error("--bundle, --files and --assets need --version")
+
+    if args.bundle:
+        if not args.platform:
+            parser.error("--bundle needs --platform")
+        problems = check_bundle(args.bundle, args.platform, args.version)
+        passed = f"{args.platform}: all {len(platform_files(args.platform, args.version))} files for {args.version} are there."
+    elif args.files:
+        problems = check_files(args.files, args.version)
+        total = sum(len(platform_files(p, args.version)) for p in PLATFORMS)
+        passed = f"All {total} files for {args.version} from all {len(PLATFORMS)} platforms are there, and nothing else."
+    elif args.assets:
         problems = check_assets(args.assets, args.version)
-        passed = f"Every installer for {args.version} is on the release ({sum(map(len, INSTALLERS.values()))} files, 6 platforms)."
+        passed = f"Every installer for {args.version} is on the release ({len(all_installers(args.version))} files, {len(PLATFORMS)} platforms)."
     elif args.tag:
         problems = check_source(args.tag)
         passed = f"{args.tag}: versions, changelog and in-app notes agree; no temporary code."
     else:
-        parser.error("give --tag, or --assets with --version")
+        parser.error("give --tag, --bundle, --files or --assets")
 
     for problem in problems:
         print(f"::error::{problem}" if "GITHUB_ACTIONS" in os.environ else f"FAIL  {problem}")
