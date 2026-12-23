@@ -5,6 +5,8 @@ import { PushModal } from "@/components/PushModal";
 import { CommitModal } from "@/components/CommitModal";
 import { CloneModal } from "@/components/CloneModal";
 import { NewProjectModal } from "@/components/NewProjectModal";
+import { ConnectDownloadModal } from "@/components/ConnectDownloadModal";
+import { ContributeModal } from "@/components/ContributeModal";
 import { ConflictModal } from "@/components/ConflictModal";
 import { AddRemoteModal } from "@/components/AddRemoteModal";
 import { CommandPalette, type Command } from "@/components/CommandPalette";
@@ -60,6 +62,7 @@ import type {
   ChangedFile,
   Commit,
   Conflict,
+  ConnectResult,
   Environment,
   LocalSave,
   PushResult,
@@ -70,7 +73,15 @@ import type {
   SyncState,
   Tag,
 } from "@/types/git";
-import type { GitHubAccount, Issue, PullRequest, Release, RemoteRepo, WorkflowRun } from "@/types/github";
+import type {
+  ContributionResult,
+  GitHubAccount,
+  Issue,
+  PullRequest,
+  Release,
+  RemoteRepo,
+  WorkflowRun,
+} from "@/types/github";
 import { NAVIGABLE_VIEWS, type View } from "@/types/navigation";
 
 /** Sidebar order, for the Ctrl+1…9 shortcuts. */
@@ -162,6 +173,9 @@ export default function App() {
   const [pushOpen, setPushOpen] = useState(false);
   const [cloneOpen, setCloneOpen] = useState(false);
   const [newProjectOpen, setNewProjectOpen] = useState(false);
+  /** A chosen folder that is not a Git project: maybe a ZIP from GitHub. */
+  const [downloadFolder, setDownloadFolder] = useState<string | null>(null);
+  const [contributeOpen, setContributeOpen] = useState(false);
   const [conflictOpen, setConflictOpen] = useState(false);
   const [remoteOpen, setRemoteOpen] = useState(false);
   const [newBranchOpen, setNewBranchOpen] = useState(false);
@@ -435,9 +449,16 @@ export default function App() {
     setConnecting(true);
     setConnectError(null);
     try {
-      const selected = await gitService.selectRepository();
-      if (!selected) return;
-      await openRepository(selected);
+      const path = await gitService.pickFolder("Choose your project folder");
+      if (!path) return;
+      try {
+        await openRepository(await gitService.openRepositoryAt(path));
+      } catch (error) {
+        // Not a Git project. Often a project downloaded from GitHub as a ZIP,
+        // which can be linked back to where it came from rather than refused.
+        if (toAppError(error).kind !== "notARepository") throw error;
+        setDownloadFolder(path);
+      }
     } catch (error) {
       // The backend already explains this in the user's terms — "not a Git
       // project", "the folder has moved" and "Git is not installed" are all
@@ -462,6 +483,39 @@ export default function App() {
       }
     },
     [openRepository],
+  );
+
+  /* --- A folder downloaded from GitHub, not cloned ------------------------ */
+
+  const guessDownloadOrigin = useCallback(
+    () => (downloadFolder ? gitService.guessFolderOrigin(downloadFolder) : Promise.resolve([])),
+    [downloadFolder],
+  );
+
+  const connectDownload = useCallback(
+    (project: string, version: string | null) => {
+      if (!downloadFolder) return Promise.reject(toAppError("No folder was chosen."));
+      return gitService.connectDownloadedFolder(downloadFolder, project, version);
+    },
+    [downloadFolder],
+  );
+
+  const downloadConnected = useCallback(
+    (result: ConnectResult) => {
+      setDownloadFolder(null);
+      const where = result.repository.githubUrl?.replace("https://github.com/", "") ?? result.repository.name;
+      const changed = result.changedFiles;
+      toast(
+        `Connected to ${where} (${result.matched}). ${
+          changed === 0
+            ? "Your files match it exactly."
+            : `${changed} file${changed === 1 ? " differs" : "s differ"} from it: those are your changes.`
+        }`,
+        "success",
+      );
+      void openRepository(result.repository);
+    },
+    [openRepository, toast],
   );
 
   /**
@@ -804,6 +858,36 @@ export default function App() {
       setBusy(null);
     }
   }, [repo, toast, reportError]);
+
+  /* --- Sending changes to the project as a pull request ------------------ */
+
+  // Read through `repoRef` so the dialog's loader keeps one identity while it
+  // is open, and does not ask GitHub again on every re-render.
+  const loadContributionPlan = useCallback(() => {
+    const current = repoRef.current;
+    if (!current) return Promise.reject(toAppError("No project is open."));
+    return gitService.getContributionPlan(current);
+  }, []);
+
+  const sendContribution = useCallback((branch: string, title: string, body: string) => {
+    const current = repoRef.current;
+    if (!current) return Promise.reject(toAppError("No project is open."));
+    return gitService.sendContribution(current, branch, title, body);
+  }, []);
+
+  /** The branch, and with a new fork the remotes, have changed: read them again. */
+  const contributionSent = useCallback(
+    (result: ContributionResult) => {
+      setRepo(result.repository);
+      void loadRepoState(result.repository).catch(() => undefined);
+      void gitService
+        .getPendingCommits(result.repository)
+        .then(setPendingCommits)
+        .catch(() => undefined);
+      void loadGitHubState(result.repository);
+    },
+    [loadRepoState, loadGitHubState],
+  );
 
   /* ---------------------------------------------------------------------- */
   /* Branches, shelf, history                                                */
@@ -1485,6 +1569,16 @@ export default function App() {
         },
       },
       {
+        id: "contribute",
+        label: "Send my changes to the project",
+        hint: "Push your commits and ask for them to be taken in, through a fork if needed",
+        group: "GitHub",
+        icon: <PullRequestIcon className="h-[15px] w-[15px]" />,
+        keywords: "contribute fork pull request send share upstream",
+        disabled: !repo.githubUrl,
+        run: () => setContributeOpen(true),
+      },
+      {
         id: "new-tag",
         label: "Tag this version",
         hint: "Give the latest commit a permanent name",
@@ -1552,6 +1646,23 @@ export default function App() {
   /* Render                                                                  */
   /* ---------------------------------------------------------------------- */
 
+  // A folder can be chosen from all three screens below, so this dialog is
+  // built once and placed in each.
+  const downloadModal = downloadFolder && (
+    <ConnectDownloadModal
+      path={downloadFolder}
+      signedIn={account !== null}
+      guess={guessDownloadOrigin}
+      connect={connectDownload}
+      onConnected={downloadConnected}
+      onNewProject={() => {
+        setDownloadFolder(null);
+        setNewProjectOpen(true);
+      }}
+      onCancel={() => setDownloadFolder(null)}
+    />
+  );
+
   // First launch: the guided introduction, which ends at the folder picker.
   if (!onboarded) {
     return (
@@ -1582,6 +1693,8 @@ export default function App() {
             onClone={clone}
           />
         )}
+
+        {downloadModal}
 
         {newProjectOpen && (
           <NewProjectModal
@@ -1622,6 +1735,8 @@ export default function App() {
             onClone={clone}
           />
         )}
+
+        {downloadModal}
 
         {newProjectOpen && (
           <NewProjectModal
@@ -1774,6 +1889,7 @@ export default function App() {
                 onPull={(strategy) => void pull(strategy)}
                 onPush={startPush}
                 onSyncFork={() => void syncFork()}
+                onContribute={() => setContributeOpen(true)}
                 onAddRemote={() => setRemoteOpen(true)}
                 onRemoveRemote={(name) => void removeRemote(name)}
                 onOpenUrl={openUrl}
@@ -2008,6 +2124,22 @@ export default function App() {
           signedIn={account !== null}
           onCancel={() => setCloneOpen(false)}
           onClone={clone}
+        />
+      )}
+
+      {downloadModal}
+
+      {contributeOpen && (
+        <ContributeModal
+          loadPlan={loadContributionPlan}
+          send={sendContribution}
+          onSent={contributionSent}
+          onOpenUrl={openUrl}
+          onOpenChanges={() => {
+            setContributeOpen(false);
+            setView("changes");
+          }}
+          onCancel={() => setContributeOpen(false)}
         />
       )}
 
