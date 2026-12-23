@@ -56,7 +56,7 @@ Three principles run through the code:
 | GitHub | the official **`gh`** CLI | Sign-in in the real browser; the token stays in the OS keychain |
 | Updates | `tauri-plugin-updater` | Signed in-place updates; unsigned updates are refused |
 | On-device AI engine | **llama.cpp** `llama-server`, build b13418, CPU | Runs a quantized model on any modern CPU |
-| On-device models | **GitEasy Commit 1.5B and 0.5B**: Qwen2.5-Coder fine-tuned, GGUF Q4_K_M, hosted at `huggingface.co/daxpatel235/GitEasy-Commit` | Two small code models, fine-tuned for one task; the user picks one or both |
+| On-device models | **GitEasy Commit 1.5B and 0.5B**: Qwen2.5-Coder fine-tuned, GGUF Q4_K_M, downloaded from the GitHub pre-release `models-v1`, with `huggingface.co/daxpatel235/GitEasy-Commit` as the fallback | Two small code models, fine-tuned for one task; the user picks one or both |
 | Fine-tuning | Python 3.12, PyTorch 2.11 (CUDA 12.8), transformers 5.27, PEFT 0.22, bitsandbytes 0.51 | QLoRA on a 4 GB laptop GPU |
 | Installer | NSIS (Windows, with custom hooks), MSI, DMG, AppImage/deb/rpm | Native installers per platform |
 | CI / releases | GitHub Actions | Builds and signs all four platforms |
@@ -79,7 +79,7 @@ Three principles run through the code:
 ┌────────────────────▼──────────────────────── Rust backend (src-tauri) ──────────────────────────┐
 │ commands.rs ── typed entry points; no "run any command" command exists                          │
 │   ├── git/       status, commits, branches, remote, history, stash, tags, conflicts, repo        │
-│   ├── github/    auth, pulls, issues, releases, runs (Actions)                                  │
+│   ├── github/    auth, pulls, issues, releases, runs (Actions), contribute                      │
 │   ├── local_ai/  facts → describe → server (engine) · install (download, verify)                 │
 │   ├── store.rs   SQLite: project list, preferences                                              │
 │   ├── watcher.rs native file events, debounced                                                  │
@@ -122,12 +122,13 @@ Three principles run through the code:
 | `src/git/conflicts.rs` | Conflicts, read from Git's index stages (ancestor / ours / theirs), not from parsing `<<<<<<<` markers. |
 | `src/git/history.rs`, `stash.rs`, `tags.rs`, `repo.rs` | History, the "Shelf" (stash), tags, and opening, cloning and initialising repositories. |
 | `src/github/*.rs` | Sign-in through `gh auth login --web`, pull requests, issues, releases, Actions runs. |
+| `src/github/contribute.rs` | Downloaded folders and sending changes: guesses which GitHub project a ZIP download came from, links the folder to it without touching a file, and sends a branch as a pull request, through a fork when the account cannot push. |
 | `src/ai.rs` | An older, optional cloud helper. It only works if an `ANTHROPIC_API_KEY` is set in the environment, and it is used for optional explanations. Commit messages no longer use it. |
 | **`src/local_ai/facts.rs`** | Reads a diff for facts that are certainly true: functions added, removed or changed, imports, dependencies, settings, headings, tests, comments, the file's brief, and the compact diff the model is shown. |
 | **`src/local_ai/describe.rs`** | Writes one line per file: builds the prompt, streams the model's answer, cleans it, corrects misspelt names, checks it, retries or falls back. |
 | **`src/local_ai/server.rs`** | Runs `llama-server` hidden, at low priority, bound to 127.0.0.1. Starts it on Generate and stops it when idle (the chosen time), when the window is minimised (`stop_if_idle`) and on exit. Streams chat over HTTP. |
 | `examples/engine_lifecycle.rs` | Checks the engine's lifecycle against the installed model: not running until asked, stops by itself after the idle time, stops when minimised while idle, keeps running while in use. |
-| **`src/local_ai/install.rs`** | The two models (`MODELS`: id, name, use case, memory, pinned URL, size, SHA-256) and the engine. Which model is in use (the `active-model` file), resumable download of one or several models, SHA-256 check, removing one model, the idle-time setting, and the status protocol the installer page reads. After a download it deletes model files that are no longer offered, such as the old stock model. |
+| **`src/local_ai/install.rs`** | The two models (`MODELS`: id, name, use case, memory, pinned GitHub URL and Hugging Face fallback, size, SHA-256) and the engine. Which model is in use (the `active-model` file), resumable download of one or several models (parallel byte ranges for large files, a source that fails part-way continued on the next), SHA-256 check, removing one model, the idle-time setting, and the status protocol the installer page reads. After a download it deletes model files that are no longer offered, such as the old stock model. |
 | `installer/hooks.nsh` | The Windows setup's *Auto commit messages* page: a tick-box for each model with its size and use case (a model already downloaded is greyed out), the setup's green progress bar, Retry, Download later, and an uninstall prompt to delete the models. |
 | `installer/installer.nsi` | GitEasy's copy of Tauri 2.11.4's own installer template, with one added block that shows the model page between the Install and Finish pages. Tauri's template calls only the pre/post install and uninstall hooks, so without this copy the page is compiled in but never shown. **When Tauri is upgraded**, take its new template and add the block marked `GITEASY` again. |
 | `examples/model_download.rs` | Checks the two-model download against a local copy of the release files: download one, add the other without switching, switch, remove the one in use (it falls back to the other), remove the last (the engine goes too). The address is overridden with `GITEASY_MODEL_URL_BASE`, honoured in debug builds only. |
@@ -147,6 +148,8 @@ Three principles run through the code:
 | `components/ConflictModal.tsx` | The conflict resolver: both sides, labelled by author, a button per side. |
 | `components/PushModal.tsx` | Shows exactly what is about to become public before a push. |
 | `components/RepoConnectedModal.tsx` | The *Git is connected* dialog: what was found, and which branch to work on. |
+| `components/ConnectDownloadModal.tsx` | Shown when a chosen folder is not a Git project: the guessed GitHub projects to pick from, a box for a pasted link, and *Start a new project instead*. |
+| `components/ContributeModal.tsx` | *Send my changes*: says whether the commits go straight to the project or through a fork, warns about uncommitted files, asks for a branch name, title and description, then links to the pull request. |
 | `components/CommandPalette.tsx` | Ctrl + K; every entry says in plain English what it does. |
 | `components/settings/InfoSections.tsx` | Settings, including the *Commit messages* section: the on/off switch, *Generate as soon as the commit dialog opens*, the model list and the idle-time timeline. |
 | **`components/ModelList.tsx`** | One list of both models, used in Settings and in the commit dialog's model picker: name, use case in smaller text, download size and memory, *In use* badge, and Download (with progress and Pause), Use or Remove. |
@@ -191,6 +194,8 @@ Three principles run through the code:
 ### On GitHub
 
 - **Sync.** Ahead/behind at a glance; pull by merge or rebase, push, fetch, several remotes. **Sync fork** pulls the original project's new work into your copy.
+- **Downloaded folders.** A project downloaded from GitHub as a ZIP has the files but no Git history. Choosing such a folder opens *Connect this folder to GitHub* instead of an error. GitEasy guesses the project from GitHub links in the README and package files (matched against the folder name, such as `GitEasy-1.1.0` → `daxpatel235/GitEasy`, version 1.1.0) and from the signed-in account's own projects; the person confirms or pastes a link. It then runs `git init`, adds the project as `origin`, fetches it, and compares the folder's files (`git write-tree`) with every tag, every branch and up to 400 recent commits to find the version with the fewest differences. `git reset --mixed` points the branch there, so no file in the folder is changed: whatever differs shows up in Changes as the person's own edits. The only files written are ones GitHub leaves out of every ZIP (marked `export-ignore` in `.gitattributes`, such as tests); they are put back so they don't look like deletions. Up to 150 newest tags and 50 branches are compared. If anything fails, the new `.git` folder is removed and the folder is as it was. *Files:* `github/contribute.rs`, `components/ConnectDownloadModal.tsx`.
+- **Send my changes** (Sync screen and Ctrl + K). Sends the current branch's commits to the project as a pull request. If the account can push to the project, the branch goes there. If not, GitEasy makes the account's fork (`origin` becomes the fork and the original becomes `upstream`, as *Sync fork* expects), pushes there and opens the pull request against the original. On the main branch, the commits first move to a new branch, and the main branch goes back to the project's own version. Uncommitted files are not sent; the dialog says so. *Files:* `github/contribute.rs`, `components/ContributeModal.tsx`.
 - **Pull requests, Issues, Checks** (Actions runs, with re-run) and **Releases** (tags, with a semver-aware suggestion for the next version).
 - **Sign-in** opens GitHub in the real browser through the official `gh` CLI. GitEasy never sees a password or a token.
 
@@ -275,7 +280,9 @@ diff + whole file ─► facts.rs ─► describe.rs prompt ─► llama-server 
   | GitEasy Commit 1.5B (default) | Most accurate; bigger or more complex changes | 843 MB | about 1.6 GB | about 1.5 s |
   | GitEasy Commit 0.5B | Fastest and smallest; everyday changes, older PCs | 305 MB | about 430 MB | about 0.7 s |
 
-- **The models are not in the installer.** Each downloads once from the Hugging Face repository, resumable, and is checked against a pinned SHA-256 before it is ever run. The engine (18–28 MB depending on the platform) comes with the first model.
+- **The models are not in the installer.** Each downloads once, resumable, and is checked against a pinned SHA-256 before it is ever run. The engine (18–28 MB depending on the platform) comes with the first model. The app and the installer page share this one downloader.
+- **Where the models come from.** First the GitHub pre-release [`models-v1`](https://github.com/daxpatel235/GitEasy/releases/tag/models-v1) of this repository, then, if that fails, the Hugging Face repository `daxpatel235/GitEasy-Commit`, which holds the same files. A download that fails part-way on GitHub continues from the same byte on Hugging Face. `models-v1` is a pre-release so it never becomes *Latest*, which the updater reads.
+- **Why it is fast.** Hugging Face's CDN caps each connection (measured 0.06–0.15 MB/s from India on a 100 Mbps line), so files of 64 MB or more come down as 2 MB byte ranges over 16 connections, appended to the `.part` file strictly in order so it is always a resumable prefix. A connection with nothing left to do fetches the oldest chunk still coming again, after 3 s, so one throttled connection cannot hold up the rest. Connections are kept for reuse (ureq keeps one per host by default), and each host's addresses are probed together and the reachable ones tried first: one of GitHub's release-asset addresses is unreachable from some ISPs and cost 10 s per connection. Measured for a new user on a 11–18 MB/s line: 0.5B 31 s, 1.5B 1.6 min from GitHub.
 - **One model is in use at a time**, stored in `local-ai/active-model`. If it is missing, the first downloaded model is used. Downloading a second model doesn't switch to it; switching stops the engine so the next Generate loads the new one. Removing the model in use falls back to the other; removing the last one also removes the engine.
 - **The Windows setup has an *Auto commit messages* page:**
   - a tick-box for each model, with its size and a line on its use case (1.5B ticked by default); a model already downloaded is greyed out, and the page is skipped when both are;
@@ -504,14 +511,17 @@ The AI engine has a pinned llama.cpp build for Windows x64 and ARM, Linux x64 an
 | 2026-12-19 | **Into version control.** The folder (a ZIP of 1.0.2) was connected to `github.com/daxpatel235/GitEasy` without touching files. The work was committed straight onto `main` one file at a time (59 commits, each with its own message, two minutes apart), each pushed as it was made. `README.md` and `CHANGELOG.md` brought up to date (two models, Generate, no title line). `.gitignore` now leaves out Python bytecode and the Colab ZIPs. |
 | 2026-12-19 | **1.1.0 prepared.** Version bumped, in-app notes and changelog written, Tauri CLI pinned to 2.11.4, tag `v1.1.0`. Added a check-only CI workflow, ARM builds for Windows and Linux (with the matching llama.cpp engines), and the release *tidy* job so the release page lists only installers and `latest.json`. |
 | 2026-12-19 | **1.1.0 built.** Releases now build all six platforms in parallel (8 minutes for the whole run), with `latest.json` written once at the end from every build's signatures (17 entries, all checked). The Linux ARM AppImage needed `xdg-utils` on the ARM runner. **The Hugging Face repository `daxpatel235/GitEasy-Commit` was made public**; both GGUFs download without signing in, at their pinned sizes. The 1.1.0 release waits as a draft. |
+| 2026-12-22 | **Fast model downloads.** Models now download from the GitHub pre-release `models-v1` (both GGUFs, SHA-256 checked), with Hugging Face as the fallback, in the app and the installer alike. Parallel range requests, slow-chunk re-fetching, connection reuse and reachable-address-first lookup took a new user's 0.5B download from about 35–90 minutes (one connection to Hugging Face) to 31 s. |
+| 2026-12-23 | **Downloaded folders and Send my changes.** A ZIP download can be linked back to its GitHub project without touching a file (guess from README links and the account's projects, then match the version by file differences); the current branch can be sent as a pull request, through an automatic fork when the account cannot push. Checked on a 1.1.0 ZIP (matched `v1.1.0`, 1 changed file), an untagged `main` ZIP (matched `main at 8e0b08a`, 0 changed), a renamed folder (guessed from the README link) and a wrong project (clean failure, no `.git` left). |
+| 2026-12-23 | **1.2.0 prepared.** Version bumped in `package.json`, `package-lock.json`, `Cargo.toml`, `Cargo.lock` and `tauri.conf.json`; in-app notes, changelog and README written; tag `v1.2.0`. The working folder (a ZIP of 1.1.0) was connected to the repository the same way the new feature does it, and the work committed one file at a time. |
 
 ---
 
 ## 11. What is left
 
-1. **Publish the 1.1.0 draft release** after reading it over. It is built, checked and has its notes; publishing it starts automatic updates for 1.0.2 users.
+1. ~~**Publish the 1.1.0 draft release.**~~ Done. The Hugging Face repository is public too, and is now the fallback: the models download from the GitHub release `models-v1` first.
 2. **Optional round 3** (big changes).
-3. **Optional:** mirror the engine on Hugging Face, because GitHub's download server proved unreliable on some networks.
+3. **Optional:** mirror the engine on Hugging Face, because GitHub's download server proved unreliable on some networks. Partly addressed: the downloader now skips GitHub addresses that do not answer, but the engine still has no second source.
 4. **End-to-end test** of the real installer and app: the two-model page, Retry, Download later, uninstall prompt, real commits, speed on a weaker CPU.
 5. **Licences and terms:**
    - **Qwen2.5-Coder** (Apache 2.0): credit Qwen.
