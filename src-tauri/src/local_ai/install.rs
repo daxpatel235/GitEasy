@@ -33,6 +33,8 @@ use crate::error::{AppError, AppResult, ErrorKind};
 /// One file to download.
 pub struct Asset {
     pub url: &'static str,
+    /// Tried when `url` fails: the same file somewhere else.
+    pub fallback: Option<&'static str>,
     pub file: &'static str,
     pub sha256: &'static str,
     pub size: u64,
@@ -51,13 +53,22 @@ pub struct ModelSpec {
     pub asset: Asset,
 }
 
-/// Where GitEasy's models are published: its fine-tunes, on Hugging Face.
-/// A macro so the file URLs below are joined at compile time with `concat!`.
+/// Where GitEasy's models download from: a release on GitHub, whose CDN gives
+/// several times the speed of Hugging Face's (which caps each connection), with
+/// the model's home on Hugging Face as the fallback. Both hold the same files.
+/// Macros so the file URLs below are joined at compile time with `concat!`.
+macro_rules! model_release {
+    () => {
+        "https://github.com/daxpatel235/GitEasy/releases/download/models-v1/"
+    };
+}
 macro_rules! model_repo {
     () => {
         "https://huggingface.co/daxpatel235/GitEasy-Commit/resolve/main/"
     };
 }
+#[cfg(test)]
+const MODEL_RELEASE: &str = model_release!();
 #[cfg(test)]
 const MODEL_REPO: &str = model_repo!();
 
@@ -71,7 +82,8 @@ pub static MODELS: [ModelSpec; 2] = [
         summary: "Most accurate. Best for bigger or more complex changes. About 1.5 s a file.",
         memory: 1_602 * 1024 * 1024,
         asset: Asset {
-            url: concat!(model_repo!(), "GitEasy-Commit-1.5B-Q4_K_M.gguf"),
+            url: concat!(model_release!(), "GitEasy-Commit-1.5B-Q4_K_M.gguf"),
+            fallback: Some(concat!(model_repo!(), "GitEasy-Commit-1.5B-Q4_K_M.gguf")),
             file: "GitEasy-Commit-1.5B-Q4_K_M.gguf",
             sha256: "eb6e815076e18fed52e904e0b7214f6744e3608b201034f785291b5387676b25",
             size: 883_968_896,
@@ -83,7 +95,8 @@ pub static MODELS: [ModelSpec; 2] = [
         summary: "Fastest and smallest. Great for everyday changes and older PCs. About 0.7 s a file.",
         memory: 431 * 1024 * 1024,
         asset: Asset {
-            url: concat!(model_repo!(), "GitEasy-Commit-0.5B-Q4_K_M.gguf"),
+            url: concat!(model_release!(), "GitEasy-Commit-0.5B-Q4_K_M.gguf"),
+            fallback: Some(concat!(model_repo!(), "GitEasy-Commit-0.5B-Q4_K_M.gguf")),
             file: "GitEasy-Commit-0.5B-Q4_K_M.gguf",
             sha256: "44a21a460f01aec406f2049d9c5b48d10b19d8c278a984f578bee335fbeacb14",
             size: 319_857_024,
@@ -106,6 +119,7 @@ const ENGINE_BUILD: &str = "b13418";
 #[cfg(all(windows, target_arch = "x86_64"))]
 static ENGINE: Option<Asset> = Some(Asset {
     url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-win-cpu-x64.zip",
+    fallback: None,
     file: "llama-b13418-bin-win-cpu-x64.zip",
     sha256: "04e64b1c07fb7ef70a332fcb6ed44accbc444ef56600b3b4046cfdbf870d36b9",
     size: 27_602_208,
@@ -114,6 +128,7 @@ static ENGINE: Option<Asset> = Some(Asset {
 #[cfg(all(windows, target_arch = "aarch64"))]
 static ENGINE: Option<Asset> = Some(Asset {
     url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-win-cpu-arm64.zip",
+    fallback: None,
     file: "llama-b13418-bin-win-cpu-arm64.zip",
     sha256: "9ecd19f1a734625b3832ba5cb5b553c2de76adb89897604b3de33c16d7254290",
     size: 15_429_236,
@@ -122,6 +137,7 @@ static ENGINE: Option<Asset> = Some(Asset {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 static ENGINE: Option<Asset> = Some(Asset {
     url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-macos-arm64.tar.gz",
+    fallback: None,
     file: "llama-b13418-bin-macos-arm64.tar.gz",
     sha256: "b6e79526234c31dc9f464cc192ef40458c392471823652b1ad437bde417f2b8f",
     size: 17_756_043,
@@ -130,6 +146,7 @@ static ENGINE: Option<Asset> = Some(Asset {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 static ENGINE: Option<Asset> = Some(Asset {
     url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-ubuntu-x64.tar.gz",
+    fallback: None,
     file: "llama-b13418-bin-ubuntu-x64.tar.gz",
     sha256: "acc02513631850b59f377104d043a054681a10d73a111e5933c52745c90a0f39",
     size: 24_681_205,
@@ -138,6 +155,7 @@ static ENGINE: Option<Asset> = Some(Asset {
 #[cfg(all(target_os = "linux", target_arch = "aarch64"))]
 static ENGINE: Option<Asset> = Some(Asset {
     url: "https://github.com/ggml-org/llama.cpp/releases/download/b13418/llama-b13418-bin-ubuntu-arm64.tar.gz",
+    fallback: None,
     file: "llama-b13418-bin-ubuntu-arm64.tar.gz",
     sha256: "245f8c1b91f27df7b4270030b46dfe29faf16548b3a72d3ecd152958d86e2acb",
     size: 20_070_476,
@@ -556,7 +574,7 @@ fn download_missing(
         fs::create_dir_all(&downloads).map_err(disk)?;
 
         let archive = downloads.join(engine.file);
-        fetch(engine, engine.url, &archive, None, done, total, "engine", progress)?;
+        fetch(engine, &asset_urls(engine), &archive, None, done, total, "engine", progress)?;
         done += engine.size;
 
         progress(DownloadProgress {
@@ -571,8 +589,8 @@ fn download_missing(
 
     for spec in needed {
         fs::create_dir_all(model_dir()).map_err(disk)?;
-        let url = model_url(spec);
-        fetch(&spec.asset, &url, &model_file(spec), Some(spec.id), done, total, "model", progress)?;
+        let urls = model_urls(spec);
+        fetch(&spec.asset, &urls, &model_file(spec), Some(spec.id), done, total, "model", progress)?;
         done += spec.asset.size;
     }
 
@@ -585,15 +603,23 @@ fn download_missing(
     Ok(())
 }
 
+/// Where an asset downloads from, in the order to try.
+fn asset_urls(asset: &Asset) -> Vec<String> {
+    std::iter::once(asset.url)
+        .chain(asset.fallback)
+        .map(str::to_string)
+        .collect()
+}
+
 /// Where a model downloads from. Debug builds can point at a local mirror
 /// with `GITEASY_MODEL_URL_BASE` to test the download path; the SHA-256 check
 /// still decides whether a file is used.
-fn model_url(spec: &ModelSpec) -> String {
+fn model_urls(spec: &ModelSpec) -> Vec<String> {
     #[cfg(debug_assertions)]
     if let Ok(base) = std::env::var("GITEASY_MODEL_URL_BASE") {
-        return format!("{}/{}", base.trim_end_matches('/'), spec.asset.file);
+        return vec![format!("{}/{}", base.trim_end_matches('/'), spec.asset.file)];
     }
-    spec.asset.url.to_string()
+    asset_urls(&spec.asset)
 }
 
 /// Model files left from an earlier GitEasy (the stock Qwen model it once
@@ -622,7 +648,7 @@ fn part_path(dest: &Path, asset: &Asset) -> PathBuf {
 #[allow(clippy::too_many_arguments)]
 fn fetch(
     asset: &Asset,
-    url: &str,
+    urls: &[String],
     dest: &Path,
     model: Option<&'static str>,
     base: u64,
@@ -644,73 +670,38 @@ fn fetch(
         let agent = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(20))
             .timeout_read(Duration::from_secs(60))
+            .resolver(ReachableFirst::default())
+            // Keep every parallel connection for the next chunk: without this
+            // only one per host is kept, and each chunk pays for a new TLS
+            // handshake (half a second or more on a distant CDN).
+            .max_idle_connections_per_host(PARALLEL_WORKERS * 2)
             .build();
 
-        let mut request = agent.get(url).set("User-Agent", "GitEasy");
-        if have > 0 {
-            request = request.set("Range", &format!("bytes={have}-"));
-        }
+        let report = |received: u64| DownloadProgress {
+            phase,
+            model,
+            received: base + received.min(asset.size),
+            total,
+        };
 
-        let response = request.call().map_err(|e| {
-            AppError::new(
-                ErrorKind::Network,
-                "Could not download the model. Check your internet connection and try again.",
-            )
-            .with_detail(e.to_string())
-        })?;
-
-        // A server that ignores the range sends the whole file again.
-        let resumed = have > 0 && response.status() == 206;
-        if !resumed {
-            have = 0;
-        }
-
-        let mut file = fs::OpenOptions::new()
-            .create(true)
-            .write(true)
-            .append(resumed)
-            .truncate(!resumed)
-            .open(&part)
-            .map_err(disk)?;
-
-        let mut reader = response.into_reader();
-        let mut buffer = vec![0u8; 256 * 1024];
-        let mut last_report = Instant::now();
-
-        loop {
-            if CANCEL.load(Ordering::SeqCst) {
-                return Err(AppError::invalid(
-                    "Download paused. It picks up where it stopped next time.",
-                ));
+        // Each source in turn. They serve the same bytes (the SHA-256 below
+        // decides), so a download that fails part-way on one carries on from
+        // the same byte on the next.
+        let mut result = Ok(());
+        for (i, url) in urls.iter().enumerate() {
+            if i > 0 {
+                have = fs::metadata(&part).map(|m| m.len()).unwrap_or(0).min(asset.size);
             }
-
-            let n = reader.read(&mut buffer).map_err(|e| {
-                AppError::new(
-                    ErrorKind::Network,
-                    "The download was interrupted. Try again — it continues from where it stopped.",
-                )
-                .with_detail(e.to_string())
-            })?;
-
-            if n == 0 {
-                break;
-            }
-
-            file.write_all(&buffer[..n]).map_err(disk)?;
-            have += n as u64;
-
-            if last_report.elapsed() >= Duration::from_millis(150) {
-                last_report = Instant::now();
-                progress(DownloadProgress {
-                    phase,
-                    model,
-                    received: base + have.min(asset.size),
-                    total,
-                });
+            result = fetch_from(&agent, url, &part, have, asset.size, &mut |n| progress(report(n)));
+            match &result {
+                Ok(()) => break,
+                // Paused, or the disk is full: another source will not help.
+                Err(_) if CANCEL.load(Ordering::SeqCst) => break,
+                Err(error) if error.kind != ErrorKind::Network => break,
+                Err(_) => {}
             }
         }
-
-        file.flush().map_err(disk)?;
+        result?;
     }
 
     progress(DownloadProgress {
@@ -733,6 +724,538 @@ fn fetch(
         let _ = fs::remove_file(dest);
     }
     fs::rename(&part, dest).map_err(disk)
+}
+
+/// How long an address has to accept a connection to count as reachable.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// Looks a host up and puts the addresses that answer first.
+///
+/// Some networks cannot reach every address a CDN publishes (one of GitHub's
+/// four release-asset servers, from some Indian ISPs). The HTTP client tries
+/// the addresses in order and gives a dead first one half its connect
+/// timeout, so each new connection could lose ten seconds. Each host is
+/// probed once, all its addresses at the same time, and remembered.
+#[derive(Default)]
+struct ReachableFirst {
+    known: Mutex<std::collections::HashMap<String, Vec<std::net::SocketAddr>>>,
+}
+
+impl ureq::Resolver for ReachableFirst {
+    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+        use std::net::ToSocketAddrs;
+
+        if let Some(addrs) = self.known.lock().unwrap_or_else(|p| p.into_inner()).get(netloc) {
+            return Ok(addrs.clone());
+        }
+        let addrs: Vec<_> = netloc.to_socket_addrs()?.collect();
+        let ordered = if addrs.len() > 1 { reachable_first(&addrs) } else { addrs };
+        self.known
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(netloc.to_string(), ordered.clone());
+        Ok(ordered)
+    }
+}
+
+/// `addrs` with the ones that accept a connection first, fastest first; the
+/// rest stay at the end as a last resort.
+fn reachable_first(addrs: &[std::net::SocketAddr]) -> Vec<std::net::SocketAddr> {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+
+    let (tx, rx) = channel();
+    for &addr in addrs {
+        let tx = tx.clone();
+        // Not joined: a dead address's thread ends on its own at the timeout.
+        std::thread::spawn(move || {
+            let ok = std::net::TcpStream::connect_timeout(&addr, PROBE_TIMEOUT).is_ok();
+            let _ = tx.send((addr, ok));
+        });
+    }
+    drop(tx);
+
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    // After the first answer, a moment more for the others.
+    let mut until = deadline;
+    let mut answered = Vec::new();
+    while let Some(left) = until.checked_duration_since(Instant::now()) {
+        match rx.recv_timeout(left) {
+            Ok((addr, true)) => {
+                answered.push(addr);
+                until = until.min(Instant::now() + Duration::from_millis(250));
+            }
+            Ok((_, false)) => {}
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    let mut ordered = answered.clone();
+    ordered.extend(addrs.iter().filter(|a| !answered.contains(a)));
+    ordered
+}
+
+/// Download `have..size` of the file at `url` onto `part`.
+///
+/// Large files come down in byte ranges over many connections at once: Hugging
+/// Face's CDN caps each connection at a fraction of the line's speed, and even
+/// GitHub's goes faster with a few. Small files, and servers that do not serve
+/// ranges, use one plain stream.
+fn fetch_from(
+    agent: &ureq::Agent,
+    url: &str,
+    part: &Path,
+    have: u64,
+    size: u64,
+    progress: &mut dyn FnMut(u64),
+) -> AppResult<()> {
+    let resolved = if size - have >= PARALLEL_MIN {
+        probe_ranges(agent, url)
+    } else {
+        None
+    };
+
+    match resolved {
+        Some(resolved) => fetch_parallel(agent, url, &resolved, part, have, size, progress),
+        None => fetch_single(agent, url, part, have, progress),
+    }
+}
+
+/// Files at least this big are fetched over several connections.
+const PARALLEL_MIN: u64 = 64 * 1024 * 1024;
+/// Connections at once. Hugging Face's CDN gives each one roughly the same
+/// share, so the speed grows with the count; 16 measured 20–50× one.
+const PARALLEL_WORKERS: usize = 16;
+/// Bytes each request asks for.
+const CHUNK: u64 = 2 * 1024 * 1024;
+/// How far past the last byte written a connection may start, in chunks.
+/// Chunks that arrive early wait in memory for the ones before them, so this
+/// bounds that memory: 32 × 2 MB.
+const AHEAD: u64 = 32;
+/// Tries per chunk before the download gives up.
+const CHUNK_TRIES: u32 = 4;
+
+fn paused() -> AppError {
+    AppError::invalid("Download paused. It picks up where it stopped next time.")
+}
+
+fn interrupted(e: impl std::fmt::Display) -> AppError {
+    AppError::new(
+        ErrorKind::Network,
+        "The download was interrupted. Try again — it continues from where it stopped.",
+    )
+    .with_detail(e.to_string())
+}
+
+fn unreachable_host(e: impl std::fmt::Display) -> AppError {
+    AppError::new(
+        ErrorKind::Network,
+        "Could not download the model. Check your internet connection and try again.",
+    )
+    .with_detail(e.to_string())
+}
+
+/// One plain stream, appended to `part` (from `have`, if the server resumes).
+fn fetch_single(
+    agent: &ureq::Agent,
+    url: &str,
+    part: &Path,
+    mut have: u64,
+    progress: &mut dyn FnMut(u64),
+) -> AppResult<()> {
+    let mut request = agent.get(url).set("User-Agent", "GitEasy");
+    if have > 0 {
+        request = request.set("Range", &format!("bytes={have}-"));
+    }
+
+    let response = request.call().map_err(unreachable_host)?;
+
+    // A server that ignores the range sends the whole file again.
+    let resumed = have > 0 && response.status() == 206;
+    if !resumed {
+        have = 0;
+    }
+
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .append(resumed)
+        .truncate(!resumed)
+        .open(part)
+        .map_err(disk)?;
+
+    let mut reader = response.into_reader();
+    let mut buffer = vec![0u8; 256 * 1024];
+    let mut last_report = Instant::now();
+
+    loop {
+        if CANCEL.load(Ordering::SeqCst) {
+            return Err(paused());
+        }
+
+        let n = reader.read(&mut buffer).map_err(interrupted)?;
+        if n == 0 {
+            break;
+        }
+
+        file.write_all(&buffer[..n]).map_err(disk)?;
+        have += n as u64;
+
+        if last_report.elapsed() >= Duration::from_millis(150) {
+            last_report = Instant::now();
+            progress(have);
+        }
+    }
+
+    file.flush().map_err(disk)
+}
+
+/// Ask for the first byte. If the server answers with a range, return the URL
+/// it ended up at after redirects (Hugging Face sends every request on to a
+/// signed CDN link), so the chunks skip that round trip.
+fn probe_ranges(agent: &ureq::Agent, url: &str) -> Option<String> {
+    let response = agent
+        .get(url)
+        .set("User-Agent", "GitEasy")
+        .set("Range", "bytes=0-0")
+        .call()
+        .ok()?;
+    if response.status() != 206 {
+        return None;
+    }
+    let resolved = response.get_url().to_string();
+    let _ = std::io::copy(&mut response.into_reader().take(1024), &mut std::io::sink());
+    Some(resolved)
+}
+
+/// A chunk fetched this long ago and not yet in may be fetched again, on
+/// another connection, by one that has nothing else to do.
+const HEDGE_AFTER: Duration = Duration::from_secs(3);
+/// Connections fetching the same chunk at once, at most.
+const MAX_COPIES: u32 = 3;
+
+/// The chunks' meeting point: which to hand out next, which have been written,
+/// the ones that came early, and the ones still coming.
+struct Chunks {
+    next: u64,
+    written: u64,
+    early: std::collections::BTreeMap<u64, Vec<u8>>,
+    /// Chunks being fetched: when the first try began, and how many
+    /// connections are on it.
+    running: std::collections::BTreeMap<u64, (Instant, u32)>,
+    failed: Option<AppError>,
+}
+
+impl Chunks {
+    /// The chunk is in, from this connection or another.
+    fn has(&self, index: u64) -> bool {
+        index < self.written || self.early.contains_key(&index)
+    }
+}
+
+/// How one connection's fetch of a chunk ended.
+enum Fetched {
+    /// The whole chunk, and the URL it finally came from.
+    Data(Vec<u8>, String),
+    /// The download is pausing or has failed.
+    Stopped,
+    /// Another connection brought the same chunk first.
+    Superseded,
+}
+
+/// Fetch `have..size` in `CHUNK`-sized ranges over `PARALLEL_WORKERS`
+/// connections, appending them to `part` strictly in order. So `part` is
+/// always a complete prefix of the file, exactly as the single stream leaves
+/// it, and a paused or failed download resumes the same way.
+fn fetch_parallel(
+    agent: &ureq::Agent,
+    url: &str,
+    resolved: &str,
+    part: &Path,
+    have: u64,
+    size: u64,
+    progress: &mut dyn FnMut(u64),
+) -> AppResult<()> {
+    use std::sync::atomic::AtomicU64;
+    use std::sync::Condvar;
+
+    // Not opened in append mode: on Windows that leaves no right to `set_len`.
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(part)
+        .map_err(disk)?;
+    // A `.part` longer than `have` cannot happen (`have` is its length), but
+    // be certain the next byte written lands at `have`.
+    file.set_len(have).map_err(disk)?;
+    std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(have)).map_err(disk)?;
+
+    let count = (size - have).div_ceil(CHUNK);
+    let range = |i: u64| {
+        let start = have + i * CHUNK;
+        (start, (start + CHUNK).min(size))
+    };
+
+    let state = Mutex::new(Chunks {
+        next: 0,
+        written: 0,
+        early: std::collections::BTreeMap::new(),
+        running: std::collections::BTreeMap::new(),
+        failed: None,
+    });
+    let changed = Condvar::new();
+    // Bytes received in chunks not yet written, for a smooth progress bar.
+    let in_flight = AtomicU64::new(0);
+    // Set when one chunk has failed for good: the others stop at once rather
+    // than finishing (and retrying) chunks that will never be written.
+    let failed = AtomicBool::new(false);
+    let stopping = || CANCEL.load(Ordering::SeqCst) || failed.load(Ordering::SeqCst);
+
+    let fail = |error: AppError| {
+        failed.store(true, Ordering::SeqCst);
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        if s.failed.is_none() {
+            s.failed = Some(error);
+        }
+        changed.notify_all();
+    };
+
+    // The signed CDN link the chunks are fetched from. Both hosts' links
+    // expire (GitHub's within minutes); the first connection to find it dead
+    // goes back through `url`, and the fresh link it lands on is shared here.
+    let current_link = Mutex::new(resolved.to_string());
+
+    let is_in = |index: u64| state.lock().unwrap_or_else(|p| p.into_inner()).has(index);
+
+    // One connection's fetch of chunk `index` from `link`, read whole.
+    let get_chunk = |index: u64, link: &str| -> Result<Fetched, AppError> {
+        if stopping() {
+            return Ok(Fetched::Stopped);
+        }
+        if is_in(index) {
+            return Ok(Fetched::Superseded);
+        }
+        let (start, end) = range(index);
+        let response = agent
+            .get(link)
+            .set("User-Agent", "GitEasy")
+            .set("Range", &format!("bytes={}-{}", start, end - 1))
+            .call()
+            .map_err(interrupted)?;
+        if response.status() != 206 {
+            return Err(interrupted(format!(
+                "asked for a range, got HTTP {}",
+                response.status()
+            )));
+        }
+        let landed = response.get_url().to_string();
+
+        let want = (end - start) as usize;
+        let mut data = Vec::with_capacity(want);
+        let mut reader = response.into_reader();
+        let mut buffer = vec![0u8; 64 * 1024];
+        let mut looked = Instant::now();
+        // `Ok(None)`: the body ended.
+        let result: Result<Option<Fetched>, AppError> = loop {
+            if stopping() {
+                break Ok(Some(Fetched::Stopped));
+            }
+            // Another copy may have won the race: look twice a second.
+            if looked.elapsed() >= Duration::from_millis(500) {
+                looked = Instant::now();
+                if is_in(index) {
+                    break Ok(Some(Fetched::Superseded));
+                }
+            }
+            match reader.read(&mut buffer) {
+                Ok(0) => break Ok(None),
+                Ok(n) => {
+                    if data.len() + n > want {
+                        break Err(interrupted("the server sent more than the range"));
+                    }
+                    data.extend_from_slice(&buffer[..n]);
+                    in_flight.fetch_add(n as u64, Ordering::Relaxed);
+                }
+                Err(e) => break Err(interrupted(e)),
+            }
+        };
+
+        if matches!(result, Ok(None)) && data.len() == want {
+            return Ok(Fetched::Data(data, landed));
+        }
+        // Not used: take its bytes back off the progress bar.
+        in_flight.fetch_sub(data.len() as u64, Ordering::Relaxed);
+        match result {
+            Ok(None) => Err(interrupted("the range arrived short")),
+            Ok(Some(ended)) => Ok(ended),
+            Err(e) => Err(e),
+        }
+    };
+
+    let worker = || loop {
+        // Take the next chunk. With none to take (all handed out, or too many
+        // waiting on an earlier one to be written), fetch the oldest chunk
+        // still coming again, if it is slow: a connection the CDN has
+        // throttled to a crawl would otherwise hold every other one up.
+        let index = {
+            let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+            loop {
+                if stopping() || s.written >= count {
+                    return;
+                }
+                if s.next < count && s.next < s.written + AHEAD {
+                    let index = s.next;
+                    s.next += 1;
+                    s.running.insert(index, (Instant::now(), 1));
+                    break index;
+                }
+                let slow = s
+                    .running
+                    .iter_mut()
+                    .find(|(_, (began, copies))| *copies < MAX_COPIES && began.elapsed() >= HEDGE_AFTER)
+                    .map(|(&index, entry)| {
+                        // The next extra copy, if any, waits as long again.
+                        *entry = (Instant::now(), entry.1 + 1);
+                        index
+                    });
+                if let Some(index) = slow {
+                    break index;
+                }
+                s = changed
+                    .wait_timeout(s, Duration::from_millis(200))
+                    .map(|(g, _)| g)
+                    .unwrap_or_else(|p| p.into_inner().0);
+            }
+        };
+
+        let mut attempt = 0;
+        // `None`: this connection is done with the chunk without bringing it.
+        let fetched = loop {
+            // After a failure go through the original URL, which redirects to
+            // a fresh link if the old one has expired.
+            let link = if attempt == 0 {
+                current_link.lock().unwrap_or_else(|p| p.into_inner()).clone()
+            } else {
+                url.to_string()
+            };
+            match get_chunk(index, &link) {
+                Ok(Fetched::Data(data, landed)) => {
+                    if attempt > 0 {
+                        *current_link.lock().unwrap_or_else(|p| p.into_inner()) = landed;
+                    }
+                    break Some(data);
+                }
+                Ok(Fetched::Stopped) => return,
+                Ok(Fetched::Superseded) => break None,
+                Err(error) => {
+                    attempt += 1;
+                    if stopping() {
+                        return;
+                    }
+                    if attempt >= CHUNK_TRIES {
+                        // Leave it to another connection still on it; with
+                        // none, the download has failed.
+                        let others = {
+                            let s = state.lock().unwrap_or_else(|p| p.into_inner());
+                            s.has(index) || s.running.get(&index).is_some_and(|e| e.1 > 1)
+                        };
+                        if others {
+                            break None;
+                        }
+                        fail(error);
+                        return;
+                    }
+                    // An expired link is retried at once; anything else after
+                    // a growing pause.
+                    if attempt > 1 {
+                        std::thread::sleep(Duration::from_millis(500 * u64::from(attempt - 1)));
+                    }
+                }
+            }
+        };
+
+        let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+        match fetched {
+            Some(data) if !s.has(index) => {
+                s.running.remove(&index);
+                s.early.insert(index, data);
+            }
+            // Another copy got there first.
+            Some(data) => {
+                in_flight.fetch_sub(data.len() as u64, Ordering::Relaxed);
+            }
+            None => {
+                if let Some(entry) = s.running.get_mut(&index) {
+                    entry.1 = entry.1.saturating_sub(1);
+                }
+            }
+        }
+        changed.notify_all();
+    };
+
+    std::thread::scope(|scope| {
+        for _ in 0..PARALLEL_WORKERS.min(count as usize) {
+            scope.spawn(worker);
+        }
+
+        // This thread writes the chunks in order and reports progress.
+        let mut written_bytes = have;
+        loop {
+            let ready: Vec<Vec<u8>> = {
+                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                if s.failed.is_some() {
+                    break;
+                }
+                let mut ready = Vec::new();
+                let first = s.written;
+                while let Some(data) = s.early.remove(&(first + ready.len() as u64)) {
+                    ready.push(data);
+                }
+                if ready.is_empty() {
+                    if s.written >= count {
+                        break;
+                    }
+                    let _ = changed.wait_timeout(s, Duration::from_millis(150));
+                }
+                ready
+            };
+
+            let mut appended = 0;
+            for data in &ready {
+                if let Err(e) = file.write_all(data) {
+                    fail(disk(e));
+                    break;
+                }
+                appended += 1;
+                written_bytes += data.len() as u64;
+                in_flight.fetch_sub(data.len() as u64, Ordering::Relaxed);
+            }
+            if appended > 0 {
+                let mut s = state.lock().unwrap_or_else(|p| p.into_inner());
+                s.written += appended;
+                changed.notify_all();
+            }
+
+            progress(written_bytes + in_flight.load(Ordering::Relaxed));
+
+            if CANCEL.load(Ordering::SeqCst) {
+                changed.notify_all();
+                break;
+            }
+        }
+        // Leaving the scope waits for every connection to finish its read.
+    });
+
+    file.flush().map_err(disk)?;
+
+    let s = state.into_inner().unwrap_or_else(|p| p.into_inner());
+    if let Some(error) = s.failed {
+        return Err(error);
+    }
+    if CANCEL.load(Ordering::SeqCst) {
+        return Err(paused());
+    }
+    Ok(())
 }
 
 fn sha256_file(path: &Path) -> AppResult<String> {
@@ -1045,9 +1568,12 @@ mod tests {
     }
 
     #[test]
-    fn every_model_downloads_from_the_release_repo() {
+    fn every_model_downloads_from_github_then_hugging_face() {
         for spec in &MODELS {
-            assert_eq!(spec.asset.url, format!("{MODEL_REPO}{}", spec.asset.file));
+            assert_eq!(spec.asset.url, format!("{MODEL_RELEASE}{}", spec.asset.file));
+            let fallback = format!("{MODEL_REPO}{}", spec.asset.file);
+            assert_eq!(spec.asset.fallback, Some(fallback.as_str()));
+            assert_eq!(asset_urls(&spec.asset), vec![spec.asset.url.to_string(), fallback]);
             assert_eq!(spec.asset.sha256.len(), 64);
         }
         assert!(model_spec(DEFAULT_MODEL).is_some());
