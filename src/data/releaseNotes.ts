@@ -28,6 +28,28 @@ export interface Highlight {
 
 export const RELEASE_NOTES: ReleaseNote[] = [
   {
+    version: "1.2.0",
+    date: "2026-12-23",
+    headline: "Downloaded a project as a ZIP? Now you can send your changes back.",
+    highlights: [
+      {
+        icon: "repo",
+        title: "ZIP downloads connect to GitHub",
+        body: "Choose a folder you downloaded from GitHub as a ZIP and GitEasy finds the project it came from and the version it matches. No file is changed: whatever you edited shows up as your changes.",
+      },
+      {
+        icon: "sparkle",
+        title: "Send my changes",
+        body: "On the Sync screen, send your commits to the project as a pull request. If you cannot change the project yourself, GitEasy makes your own copy (a fork) first and sends them from there.",
+      },
+      {
+        icon: "bolt",
+        title: "Much faster model downloads",
+        body: "The commit-message models now download from GitHub over several connections at once, with Hugging Face as the backup. The small model takes about half a minute on a good connection instead of many minutes.",
+      },
+    ],
+  },
+  {
     version: "1.1.0",
     date: "2026-12-19",
     headline: "Commit messages written on your computer, one line for every file.",
