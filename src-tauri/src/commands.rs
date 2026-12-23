@@ -195,6 +195,70 @@ pub async fn clone_repository(
     Ok(repository)
 }
 
+/// Which GitHub projects a downloaded folder (one that is not a Git project
+/// yet) may have come from, most likely first.
+#[tauri::command]
+pub async fn guess_folder_origin(path: String) -> AppResult<Vec<github::contribute::OriginGuess>> {
+    let folder = PathBuf::from(&path);
+    if !folder.is_dir() {
+        return Err(AppError::new(ErrorKind::NotARepository, "That folder no longer exists."));
+    }
+    tauri::async_runtime::spawn_blocking(move || github::contribute::guess_origin(&folder))
+        .await
+        .map_err(|e| AppError::new(ErrorKind::Unknown, "Could not look at that folder.").with_detail(e.to_string()))
+}
+
+/// Link a downloaded folder to the GitHub project it came from, keeping every
+/// file as it is, then open it.
+#[tauri::command]
+pub async fn connect_downloaded_folder(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    path: String,
+    project: String,
+    version: Option<String>,
+) -> AppResult<github::contribute::ConnectResult> {
+    let folder = PathBuf::from(&path);
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        github::contribute::connect_download(&folder, &project, version.as_deref())
+    })
+    .await
+    .map_err(|e| AppError::new(ErrorKind::Unknown, "Connecting the folder stopped unexpectedly.").with_detail(e.to_string()))??;
+
+    let repository = &result.repository;
+    state
+        .store
+        .remember_repository(&repository.path, &repository.name, &repository.branch)
+        .ok();
+    start_watching(&app, &state, &repository.path);
+
+    Ok(result)
+}
+
+/// Where this project's commits would be sent, and whether a fork is needed.
+#[tauri::command]
+pub async fn contribution_plan(path: String) -> AppResult<github::contribute::ContributionPlan> {
+    let repo = repo(&path)?;
+    tauri::async_runtime::spawn_blocking(move || github::contribute::plan(&repo))
+        .await
+        .map_err(|e| AppError::new(ErrorKind::Unknown, "Could not work out where to send the changes.").with_detail(e.to_string()))?
+}
+
+/// Send the current branch's commits to the project as a pull request,
+/// through a fork when the account cannot push there.
+#[tauri::command]
+pub async fn send_contribution(
+    path: String,
+    branch: String,
+    title: String,
+    body: String,
+) -> AppResult<github::contribute::ContributionResult> {
+    let repo = repo(&path)?;
+    tauri::async_runtime::spawn_blocking(move || github::contribute::send(&repo, &branch, &title, &body))
+        .await
+        .map_err(|e| AppError::new(ErrorKind::Unknown, "Sending stopped unexpectedly.").with_detail(e.to_string()))?
+}
+
 /// Create a GitHub repository and connect this folder to it as `origin`.
 #[tauri::command]
 pub async fn publish_repository(
