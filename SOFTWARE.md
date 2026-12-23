@@ -471,15 +471,18 @@ cd tools/commit-ai
 
 **CI.** `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and publishes nothing: typecheck and frontend build, then `cargo check --all-targets` and the unit tests on every release platform. Windows on ARM and Intel macOS are compiled but not tested, because they are cross-compiled.
 
-**Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml` in three stages:
-1. **release** creates one **draft** release, and stops if the tag doesn't match the version in `tauri.conf.json`. A re-run reuses the draft.
-2. **build** builds all six platforms **at the same time** (about 15 minutes instead of an hour):
+**Before tagging,** run `python .github/scripts/check_release.py --tag vX.Y.Z`. It is the same check the release starts with, and it reads only the working folder.
+
+**Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml` in four stages. Each is strict: a mistake stops the release at the stage that finds it, and nothing reaches users until the draft is published by hand.
+1. **verify** runs `.github/scripts/check_release.py`. It checks that the tag is `vMAJOR.MINOR.PATCH` and matches the version in all six places it is written (`tauri.conf.json`, `package.json`, both versions in `package-lock.json`, `Cargo.toml`, `Cargo.lock`). It checks that `CHANGELOG.md` and `src/data/releaseNotes.ts` have an entry for it, that no temporary test code (`TEMP-TEST`, `TEMP: delete`) is left, and that the tagged commit is on `main`.
+2. **release** creates one **draft** release. A re-run reuses the draft; an already published release stops it.
+3. **build** builds all six platforms **at the same time** (about 15 minutes instead of an hour). Each one that can run its own code (Apple silicon, Linux x64 and ARM, Windows x64) runs the unit tests with `--locked` first, so a failing test makes no installer:
    - macOS (Apple silicon and Intel);
    - Linux x64 and Linux ARM (on GitHub's ARM runner);
    - Windows x64 and Windows ARM (cross-compiled, NSIS only).
 
    Each build uploads its installers and a signature (`.sig`) beside every updater artefact. None of them writes `latest.json`.
-3. **finish** writes `latest.json` once, with `.github/scripts/latest_json.py`, from every build's signatures. It uses the same entries as 1.0.2's: `<os>-<arch>-<kind>` plus a default per platform. The script stops if any platform has no signed update. The job then moves the macOS `.app.tar.gz` bundles to the standing `updates` pre-release, and removes the bundles and `.sig` files from the release page. That leaves only installers and `latest.json`.
+4. **finish** runs only if every build passed. It first checks that all 11 installers for the six platforms are on the draft, then writes `latest.json` once, with `.github/scripts/latest_json.py`, from every build's signatures. It uses the same entries as 1.0.2's: `<os>-<arch>-<kind>` plus a default per platform. The script stops if any platform has no signed update. The job then moves the macOS `.app.tar.gz` bundles to the standing `updates` pre-release, and removes the bundles and `.sig` files from the release page. That leaves only installers and `latest.json`.
 
 Before parallel builds, each platform's job added its own entry to `latest.json` in turn, so builds had to run one at a time or one platform's entry could be lost. `latest.json` must stay on the newest release, because installed copies look for it at `releases/latest/download/latest.json`.
 
