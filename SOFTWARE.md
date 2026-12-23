@@ -469,15 +469,15 @@ cd tools/commit-ai
 .\pipeline.ps1 -Sizes 0.5B         # one size
 ```
 
-**CI.** `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and publishes nothing: typecheck and frontend build, then `cargo check --all-targets` and the unit tests on every release platform. Windows on ARM and Intel macOS are compiled but not tested, because they are cross-compiled.
+**CI.** `.github/workflows/ci.yml` runs on every push to `main` and every pull request, and publishes nothing: typecheck and frontend build, then `cargo check --all-targets` and the unit tests on every release platform. Windows on ARM is compiled but not tested, because it is cross-compiled. The two Macs come from different GitHub pools, so one busy pool cannot hold up both: Apple silicon on `macos-15` (jobs on the default `macos-latest` pool waited out GitHub's 15-minute limit on 2026-12-23), Intel on a real Intel Mac (`macos-26-intel`), where its tests run too.
 
 **Before tagging,** run `python .github/scripts/check_release.py --tag vX.Y.Z`. It is the same check the release starts with, and it reads only the working folder.
 
 **Releases.** Pushing a `v*` tag runs `.github/workflows/release.yml` in four stages. Each is strict: a mistake stops the release at the stage that finds it, and nothing reaches users until the draft is published by hand.
 1. **verify** runs `.github/scripts/check_release.py`. It checks that the tag is `vMAJOR.MINOR.PATCH` and matches the version in all six places it is written (`tauri.conf.json`, `package.json`, both versions in `package-lock.json`, `Cargo.toml`, `Cargo.lock`). It checks that `CHANGELOG.md` and `src/data/releaseNotes.ts` have an entry for it, that no temporary test code (`TEMP-TEST`, `TEMP: delete`) is left, and that the tagged commit is on `main`.
 2. **release** creates one **draft** release. A re-run reuses the draft; an already published release stops it.
-3. **build** builds all six platforms **at the same time** (about 15 minutes instead of an hour). Each one that can run its own code (Apple silicon, Linux x64 and ARM, Windows x64) runs the unit tests with `--locked` first, so a failing test makes no installer:
-   - macOS (Apple silicon and Intel);
+3. **build** builds all six platforms **at the same time** (about 15 minutes instead of an hour). Each one that can run its own code (both Macs, Linux x64 and ARM, Windows x64) runs the unit tests with `--locked` first, so a failing test makes no installer:
+   - macOS: Apple silicon on `macos-15`, Intel on a real Intel Mac (`macos-26-intel`);
    - Linux x64 and Linux ARM (on GitHub's ARM runner);
    - Windows x64 and Windows ARM (cross-compiled, NSIS only).
 
