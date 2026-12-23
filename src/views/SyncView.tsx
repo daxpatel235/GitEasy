@@ -11,6 +11,7 @@ import {
   ForkIcon,
   GitHubIcon,
   PlusIcon,
+  PullRequestIcon,
   SyncIcon,
   TrashIcon,
   WarningIcon,
@@ -29,6 +30,8 @@ interface SyncViewProps {
   onPull: (strategy: PullStrategy) => void;
   onPush: () => void;
   onSyncFork: () => void;
+  /** Open the "send my changes" dialog: a pull request, through a fork if needed. */
+  onContribute: () => void;
   onAddRemote: () => void;
   onRemoveRemote: (name: string) => void;
   onOpenUrl: (url: string) => void;
@@ -50,6 +53,7 @@ const SyncViewImpl = ({
   onPull,
   onPush,
   onSyncFork,
+  onContribute,
   onAddRemote,
   onRemoveRemote,
   onOpenUrl,
@@ -184,6 +188,24 @@ const SyncViewImpl = ({
           </Button>
         </div>
       </ActionSection>
+
+      {/* Ask the project to take the work: a pull request, via a fork if needed. */}
+      {repo.githubUrl && (
+        <ActionSection
+          icon={<PullRequestIcon className="h-[18px] w-[18px]" />}
+          title={<TermHeading term="pullRequest">Send your changes to the project</TermHeading>}
+          body={
+            repo.upstream
+              ? `Asks ${repo.upstream.slug} to take your commits. They go to your copy first, then a pull request asks the owner to review them.`
+              : "Asks the project to take your commits as a pull request. If your account cannot change the project, GitEasy makes your own copy (a fork) and sends them from there."
+          }
+        >
+          <Button onClick={onContribute} disabled={busy !== null} className="self-start">
+            <PullRequestIcon className="h-[15px] w-[15px]" />
+            Send my changes…
+          </Button>
+        </ActionSection>
+      )}
 
       {/* The requested fork flow. Only shown when there is an upstream. */}
       {repo.upstream ? (
