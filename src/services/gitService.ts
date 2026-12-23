@@ -8,6 +8,7 @@ import type {
   CommitWarning,
   Comparison,
   Conflict,
+  ConnectResult,
   DescribeEvent,
   DescribeOptions,
   DiffHunk,
@@ -17,6 +18,7 @@ import type {
   GitIdentity,
   LocalAiStatus,
   LocalSave,
+  OriginGuess,
   PushResult,
   RecentRepository,
   Remote,
@@ -27,6 +29,7 @@ import type {
   SyncState,
   Tag,
 } from "@/types/git";
+import type { ContributionPlan, ContributionResult } from "@/types/github";
 
 /**
  * Git service.
@@ -78,6 +81,39 @@ export interface GitService {
   ): Promise<Repository>;
   /** True when the project has no commits at all yet. */
   isEmptyRepository(repo: Repository): Promise<boolean>;
+
+  /* --- Downloaded folders and sending changes --------------------------- */
+
+  /** Ask for a folder and return its path, or null if the picker was cancelled. */
+  pickFolder(title: string): Promise<string | null>;
+  /**
+   * Which GitHub project a downloaded folder (a ZIP, not a clone) probably
+   * came from, best guess first. Reads files and the account's own projects;
+   * changes nothing.
+   */
+  guessFolderOrigin(path: string): Promise<OriginGuess[]>;
+  /**
+   * Link a downloaded folder to its GitHub project. Every file stays exactly
+   * as it is; whatever differs from the matching version shows up as changes.
+   */
+  connectDownloadedFolder(
+    path: string,
+    project: string,
+    version: string | null,
+  ): Promise<ConnectResult>;
+  /** Where this branch's commits would go, and whether a copy (fork) is needed. */
+  getContributionPlan(repo: Repository): Promise<ContributionPlan>;
+  /**
+   * Push this branch's commits and open a pull request: straight to the
+   * project if the account may push there, otherwise through the account's
+   * own copy, which is made if needed. Public, so the UI always confirms first.
+   */
+  sendContribution(
+    repo: Repository,
+    branch: string,
+    title: string,
+    body: string,
+  ): Promise<ContributionResult>;
 
   /* --- The everyday loop ------------------------------------------------ */
 
@@ -272,6 +308,9 @@ export interface GitService {
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const now = Date.now();
+
+/** A project downloaded as a ZIP: files, but no Git history yet. */
+const MOCK_DOWNLOAD_PATH = "C:\\Users\\you\\Downloads\\aurora-web-2.4.0";
 
 const MOCK_REPO: Repository = {
   name: "aurora-web",
@@ -758,6 +797,14 @@ export const gitService: GitService = {
 
   async openRepositoryAt(path) {
     await delay(200);
+    // The fixture's downloaded folder is not a Git project yet, so the
+    // "connect a downloaded folder" dialog can be worked on in the browser.
+    if (path === MOCK_DOWNLOAD_PATH) {
+      throw {
+        kind: "notARepository",
+        message: "That folder is not a Git project yet.",
+      } satisfies AppError;
+    }
     return { ...MOCK_REPO, path };
   },
 
@@ -815,6 +862,77 @@ export const gitService: GitService = {
   async isEmptyRepository() {
     await delay(60);
     return false;
+  },
+
+  async pickFolder() {
+    await delay(280);
+    return MOCK_DOWNLOAD_PATH;
+  },
+
+  async guessFolderOrigin() {
+    await delay(900);
+    return [
+      {
+        slug: "aurora-labs/aurora-web",
+        url: "https://github.com/aurora-labs/aurora-web",
+        version: "2.4.0",
+        reason: "Linked in README.md",
+      },
+      {
+        slug: "you/aurora-web",
+        url: "https://github.com/you/aurora-web",
+        version: null,
+        reason: "Your copy (fork) on GitHub",
+      },
+    ];
+  },
+
+  async connectDownloadedFolder(path, project, version) {
+    await delay(2200);
+    const name = project.split("/").at(-1) ?? "project";
+    return {
+      repository: {
+        ...MOCK_REPO,
+        name,
+        path,
+        branch: "main",
+        githubUrl: `https://github.com/${project}`,
+        upstream: null,
+      },
+      matched: version ? `v${version}` : "main at 8e0b08a",
+      changedFiles: 3,
+    };
+  },
+
+  async getContributionPlan(repo) {
+    await delay(700);
+    const target = repo.upstream?.slug ?? repo.githubUrl?.replace("https://github.com/", "") ?? "you/project";
+    return {
+      target,
+      targetUrl: `https://github.com/${target}`,
+      baseBranch: repo.upstream?.defaultBranch ?? repo.defaultBranch,
+      login: account.login,
+      canPush: !repo.upstream && target.startsWith(`${account.login}/`),
+      fork: repo.upstream ? repo.githubUrl?.replace("https://github.com/", "") ?? null : null,
+      commits: pendingCommits.length || 2,
+      uncommitted: MOCK_FILES.length,
+      currentBranch: repo.branch,
+      needsBranch: repo.branch === repo.defaultBranch,
+      suggestedTitle: MOCK_HISTORY[0]?.message ?? "My changes",
+      suggestedBranch: "my-changes",
+    };
+  },
+
+  async sendContribution(repo, branch, _title, _body) {
+    await delay(2400);
+    const plan = await gitService.getContributionPlan(repo);
+    return {
+      url: `${plan.targetUrl}/pull/42`,
+      number: 42,
+      forked: !plan.canPush,
+      branch: plan.needsBranch ? branch : repo.branch,
+      repository: { ...repo, branch: plan.needsBranch ? branch : repo.branch },
+    };
   },
 
   async getChangedFiles() {
