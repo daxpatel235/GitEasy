@@ -4,11 +4,17 @@ name: Release
 # ordinary commit to main never ships anything. `workflow_dispatch` allows a
 # manual run from the Actions tab when a build needs repeating.
 #
-# Three stages:
-#   1. release  creates one draft release for the tag
-#   2. build    builds every platform at the same time and uploads to it
-#   3. finish   writes latest.json once, from every build's signatures, and
-#               leaves only installers on the release page
+# Four stages, each strict: a mistake stops the release where it is found.
+#   1. verify   the tag is on main, and every place the version is written,
+#               the changelog and the in-app notes all agree with it
+#   2. release  creates one draft release for the tag
+#   3. build    builds every platform at the same time, each running its unit
+#               tests first, and uploads to the draft
+#   4. finish   only when every build passed: checks every installer is there,
+#               writes latest.json once, and leaves only installers on the page
+#
+# The release stays a draft, invisible to users and to the updater, until it
+# is published by hand.
 on:
   push:
     tags:
@@ -18,12 +24,49 @@ on:
 permissions:
   contents: write
 
+# One release run per tag at a time; a second push of the same tag waits
+# rather than racing the first for the same draft.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  verify:
+    name: Check the release before building
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Versions, changelog, in-app notes, no temporary code
+        run: |
+          set -euo pipefail
+          if [ "${{ github.ref_type }}" = "tag" ]; then
+            tag="${{ github.ref_name }}"
+          else
+            tag="v$(jq -r .version src-tauri/tauri.conf.json)"
+          fi
+          python3 .github/scripts/check_release.py --tag "$tag"
+
+      # A release is only ever cut from work that is on main, so it is the
+      # code CI checked and the code people can read.
+      - name: The commit is on main
+        run: |
+          set -euo pipefail
+          git fetch --quiet origin main
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::${GITHUB_SHA} is not on main. Push it to main first, then tag it."
+            exit 1
+          fi
+          echo "${GITHUB_SHA} is on main."
+
   # Made once, before any build starts. If each parallel build looked for the
   # draft and created it when missing, two could do so at the same moment and
   # leave two drafts with half the installers each.
   release:
     name: Create the draft release
+    needs: verify
     runs-on: ubuntu-22.04
     outputs:
       id: ${{ steps.draft.outputs.id }}
@@ -104,31 +147,41 @@ jobs:
 
       # All at once. None of them writes latest.json (the `finish` job does,
       # once), so there is no shared file for them to race on.
+      #
+      # `test`: the unit tests run before building wherever the runner can
+      # run that platform's code. Intel macOS and Windows ARM are
+      # cross-compiled, so their code is compiled (by the build) but cannot run.
       matrix:
         include:
           - platform: macos-latest
             target: aarch64-apple-darwin
             name: macOS (Apple silicon)
+            test: true
           - platform: macos-latest
             target: x86_64-apple-darwin
             name: macOS (Intel)
+            test: false
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             name: Linux
+            test: true
           # Built on GitHub's own ARM runner, so the AppImage tools and the
           # system libraries are native arm64 rather than cross-compiled.
           - platform: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
             name: Linux (ARM)
+            test: true
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             name: Windows
+            test: true
           # Cross-compiled on the x64 runner, the way Tauri documents it: the
           # runner has the MSVC ARM64 build tools. NSIS only, because the WiX
           # toolset behind .msi cannot produce ARM64 installers.
           - platform: windows-latest
             target: aarch64-pc-windows-msvc
             name: Windows (ARM)
+            test: false
             bundles: --bundles nsis
 
     name: ${{ matrix.name }}
@@ -182,6 +235,18 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # The Rust code embeds the built frontend, so it is built before the
+      # tests. `--locked`: the release uses exactly the dependency versions
+      # in Cargo.lock, the ones CI tested.
+      - name: Build the frontend
+        if: matrix.test
+        run: npm run build
+
+      - name: Unit tests
+        if: matrix.test
+        working-directory: src-tauri
+        run: cargo test --lib --locked --target ${{ matrix.target }}
+
       - name: Build and upload installers
         uses: tauri-apps/tauri-action@v0
         env:
@@ -233,6 +298,9 @@ jobs:
 
           gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" > "$work/release.json"
           echo "On the release:"; jq -r '.assets[].name' "$work/release.json"
+
+          # Every installer for every platform, or nothing is finished.
+          python3 .github/scripts/check_release.py --assets "$work/release.json" --version "$VERSION"
 
           mkdir "$work/sigs"
           jq -r '.assets[] | select(.name | endswith(".sig")) | "\(.id) \(.name)"' "$work/release.json" |
