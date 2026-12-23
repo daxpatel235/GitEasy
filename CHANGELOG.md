@@ -5,6 +5,50 @@ All notable changes to GitEasy are recorded here. Versions follow
 
 ---
 
+## 1.2.0 — 2026-12-23
+
+### Added
+
+**Projects downloaded as a ZIP can be connected to GitHub.**
+
+A project downloaded with GitHub's *Download ZIP* button has every file but no
+Git history, so it could not be opened, and nothing could be sent back. Choosing
+such a folder now opens *Connect this folder to GitHub* instead of an error.
+GitEasy guesses the project from GitHub links in the README and package files,
+matched against the folder's name (`GitEasy-1.1.0` is `daxpatel235/GitEasy`,
+version 1.1.0), and from the signed-in account's own projects; a link can be
+pasted instead. It then downloads the project's history and finds the version
+whose files match the folder best, checking tags, branches and recent commits.
+No file in the folder is changed: whatever differs from that version shows up
+in Changes as the person's own edits. Files GitHub leaves out of every ZIP
+(marked `export-ignore`) are put back so they do not look like deletions. If
+anything fails, the folder is left exactly as it was.
+
+**Send my changes.**
+
+A new section on the Sync screen, also in the Ctrl + K palette, sends the
+current branch's commits to the project as a pull request. If the signed-in
+account can push to the project, the branch goes there. If not, GitEasy makes
+the account's own copy (a fork), sends the branch there and opens the pull
+request against the original; the original becomes the `upstream` remote, so
+*Sync fork* works straight away. On the main branch, the commits first move to
+a new branch. The dialog says which of these will happen before anything is
+sent, and warns about files that are changed but not committed.
+
+### Changed
+
+- **Model downloads are much faster.** The models now download from GitHub
+  (the `models-v1` pre-release), with Hugging Face as the fallback, in the app
+  and in the Windows installer alike. Large files download over 16 connections
+  at once, slow pieces are fetched again, connections are reused, and addresses
+  that do not answer are skipped. The 0.5B model now takes about 30 seconds on a
+  good connection, where a single connection to Hugging Face took over half an
+  hour. Downloads still resume and are still checked against their SHA-256.
+- The *Open a project* screen and the start-up guide say that ZIP downloads
+  work too.
+
+---
+
 ## 1.1.0 — 2026-12-19
 
 ### Added
