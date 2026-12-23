@@ -35,23 +35,26 @@ jobs:
       - run: npm run build
 
   rust:
-    # Unlike the release, these run side by side: they publish nothing, so
+    # All side by side, as the release builds are: they publish nothing, so
     # there is no shared file for them to race on.
     strategy:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
+          # macos-15, not macos-latest: the default Apple silicon pool is the
+          # busiest, and jobs there have waited out GitHub's 15 minutes
+          # without getting a machine.
+          - platform: macos-15
             target: aarch64-apple-darwin
             name: macOS (Apple silicon)
             test: true
-          # Built on the Apple silicon runner, as the release does. Intel Macs
-          # take their own code path (no llama.cpp build, facts-only lines),
-          # so it is compiled even though its tests cannot run here.
-          - platform: macos-latest
+          # A real Intel Mac, as the release uses: a separate pool from the
+          # Apple silicon one, and Intel's own code path (no llama.cpp build,
+          # facts-only lines) is tested, not just compiled.
+          - platform: macos-26-intel
             target: x86_64-apple-darwin
             name: macOS (Intel)
-            test: false
+            test: true
           - platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             name: Linux
