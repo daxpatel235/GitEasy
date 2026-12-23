@@ -23,9 +23,9 @@ jobs:
     name: Frontend
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
@@ -41,13 +41,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macos-15, not macos-latest: the default Apple silicon pool is the
-          # busiest, and jobs there have waited out GitHub's 15 minutes
-          # without getting a machine.
-          - platform: macos-15
+          # Compiled on an Intel Mac, as the release builds it: GitHub's Apple
+          # silicon runners have often never started a job since November
+          # 2026, and a check that cannot start would block every release.
+          # Its tests run on a real Apple silicon Mac in apple-silicon.yml.
+          - platform: macos-26-intel
             target: aarch64-apple-darwin
             name: macOS (Apple silicon)
-            test: true
+            test: false
           # A real Intel Mac, as the release uses: a separate pool from the
           # Apple silicon one, and Intel's own code path (no llama.cpp build,
           # facts-only lines) is tested, not just compiled.
@@ -77,7 +78,7 @@ jobs:
     runs-on: ${{ matrix.platform }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # The same packages the release installs.
       - name: Install Linux dependencies
@@ -97,18 +98,19 @@ jobs:
             libayatana-appindicator3-dev \
             xdg-utils
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           key: ci-${{ matrix.target }}
 
       # tauri::generate_context! embeds the built frontend, so it has to exist
       # before the Rust code will compile.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
