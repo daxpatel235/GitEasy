@@ -44,8 +44,8 @@ export function ConnectView({
 
         <h1 className="display text-[21px] font-semibold">Open a project</h1>
         <p className="mt-2 text-[13.5px] leading-relaxed text-muted">
-          Pick a folder that is already a Git project, start a new one, or download one from
-          GitHub.
+          Pick your project&rsquo;s folder (a ZIP downloaded from GitHub works too: GitEasy links it
+          back to the project), start a new one, or download one from GitHub.
         </p>
 
         <div className="mt-6 flex w-full flex-col gap-2">
