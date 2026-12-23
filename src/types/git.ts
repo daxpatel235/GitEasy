@@ -401,6 +401,30 @@ export interface RecentRepository {
 }
 
 /* -------------------------------------------------------------------------- */
+/* Downloaded folders (a ZIP from GitHub, not a clone)                         */
+/* -------------------------------------------------------------------------- */
+
+/** A GitHub project a downloaded folder probably came from. */
+export interface OriginGuess {
+  /** `owner/name`. */
+  slug: string;
+  url: string;
+  /** The version the folder looks like, e.g. "1.1.0", when one could be told. */
+  version: string | null;
+  /** Why this was guessed, in plain words: "Linked in README.md". */
+  reason: string;
+}
+
+/** A downloaded folder, now linked to its project with every file kept. */
+export interface ConnectResult {
+  repository: Repository;
+  /** Which version of the project the folder matched: "v1.1.0", "main at 8e0b08a". */
+  matched: string;
+  /** Files that differ from that version: the person's own changes. */
+  changedFiles: number;
+}
+
+/* -------------------------------------------------------------------------- */
 /* Errors                                                                      */
 /* -------------------------------------------------------------------------- */
 
