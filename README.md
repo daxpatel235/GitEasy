@@ -56,6 +56,10 @@ src/auth/session.ts: Add refreshSession that exchanges the refresh token for a n
 
 **Sync fork** — Pull the original project's newest work into your copy. Forks don't update themselves, and this is the step people miss.
 
+**Send my changes** — Send your commits to the project as a pull request. If you can't change the project yourself, GitEasy makes your own copy (a fork) first and sends them from there, and says which will happen before anything is sent.
+
+**Downloaded a ZIP?** — Choose the unzipped folder and GitEasy links it back to the GitHub project it came from, at the version it matches, without changing a file. Your edits show up as changes, ready to commit and send.
+
 **Pull requests** — List, filter, open as draft or ready, and merge.
 
 **Issues**, **Checks** (Actions runs, with re-run), and **Releases** (tags and published versions, with a semver-aware suggestion for the next one).
@@ -92,6 +96,7 @@ On a 200-commit test, fine-tuning took the share of lines of the right length (1
 - **The models are not in the installer**, so the installer stays small and updates do not re-download them.
 - **Setup offers them.** After the files are installed, the Windows setup shows an *Auto commit messages* page with a tick-box for each model and a line on what it is for (1.5B is ticked by default). The same page shows the download's progress, checks it, and offers **Retry** if anything goes wrong — or press **Download later**. Updates never show this page.
 - **Or download them in the app**: from **Settings → Commit messages**, or from the model picker in the commit dialog. Every download resumes if interrupted — one paused in setup carries on in the app — and is checked against a SHA-256 before it is ever run.
+- **Fast downloads.** The models come from this repository's [`models-v1`](https://github.com/daxpatel235/GitEasy/releases/tag/models-v1) release over several connections at once, with Hugging Face as the backup: the 0.5B model takes about half a minute on a good connection.
 - **The model only runs when you click Generate.** It stops when it has been idle for the time you choose in Settings (30 seconds by default), when GitEasy is minimised and nothing is being written, and when GitEasy closes, so it holds no memory the rest of the time.
 - **Accuracy over fluency.** Every file's diff is read first for facts that are certainly true — functions added or removed, imports, dependency versions, settings, headings. The model is given those facts and writes one line; a line is thrown away if it is vague, repeats another file's line, or names anything that is not in the diff. Lockfiles, images, deletions, renames and dependency bumps are described from the facts alone, because there the facts are the whole story.
 - **Without the model** — not downloaded yet, switched off, or on an Intel Mac, where llama.cpp has no CPU build — every line is still written, from the facts.
