@@ -10,6 +10,7 @@
 //! returns are for.
 
 pub mod auth;
+pub mod contribute;
 pub mod issues;
 pub mod pulls;
 pub mod releases;
