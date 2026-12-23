@@ -6,7 +6,7 @@
  * Keeping the split visible in the type layer keeps it visible in the UI.
  */
 
-import type { CheckState } from "./git";
+import type { CheckState, Repository } from "./git";
 
 export type PullRequestState = "open" | "draft" | "merged" | "closed";
 
@@ -99,6 +99,41 @@ export interface RemoteRepo {
   isFork: boolean;
   updatedAt: number;
   url: string;
+}
+
+/** Where "Send my changes" would send this branch's commits, and how. */
+export interface ContributionPlan {
+  /** The project the pull request goes to, `owner/name`. */
+  target: string;
+  targetUrl: string;
+  /** The branch the pull request asks to merge into. */
+  baseBranch: string;
+  /** The signed-in account. */
+  login: string;
+  /** The account can push to `target` itself, so no copy (fork) is needed. */
+  canPush: boolean;
+  /** The account's copy of `target`, if there already is one. */
+  fork: string | null;
+  /** Commits the project does not have yet. Only these are sent. */
+  commits: number;
+  /** Files changed but not committed. They are not sent. */
+  uncommitted: number;
+  currentBranch: string;
+  /** On the project's main branch: the commits move to a new branch first. */
+  needsBranch: boolean;
+  suggestedTitle: string;
+  suggestedBranch: string;
+}
+
+/** The pull request that was opened (or that was already open). */
+export interface ContributionResult {
+  url: string;
+  number: number;
+  /** The changes went through the account's copy (fork). */
+  forked: boolean;
+  branch: string;
+  /** The project as it is now: the branch and remotes may have changed. */
+  repository: Repository;
 }
 
 /** The signed-in GitHub account, or null when nobody is signed in. */
