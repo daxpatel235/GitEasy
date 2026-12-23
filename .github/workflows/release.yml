@@ -2,19 +2,29 @@ name: Release
 
 # Publishing is deliberate: pushing a v* tag is what cuts a release, so an
 # ordinary commit to main never ships anything. `workflow_dispatch` allows a
-# manual run from the Actions tab when a build needs repeating.
+# manual run from the Actions tab when a release needs repeating.
 #
-# Four stages, each strict: a mistake stops the release where it is found.
-#   1. verify   the tag is on main, and every place the version is written,
-#               the changelog and the in-app notes all agree with it
-#   2. release  creates one draft release for the tag
-#   3. build    builds every platform at the same time, each running its unit
-#               tests first, and uploads to the draft
-#   4. finish   only when every build passed: checks every installer is there,
-#               writes latest.json once, and leaves only installers on the page
+# Three stages. A mistake stops the release at the stage that finds it, and the
+# release page is only touched once everything has passed, so a release is
+# either complete or not there at all:
+#   1. verify   the tag is on main and not already released, and every place
+#               the version is written, the changelog and the in-app notes
+#               all agree with it
+#   2. build    all six platforms at the same time. Each runs its unit tests
+#               (where the runner can run its code), builds and signs, checks
+#               it made exactly the files it should, and keeps them as a
+#               private artifact. Nothing is uploaded to the release here.
+#   3. publish  only when every build passed: checks all 24 files are there,
+#               writes SHA256SUMS and GitHub build attestations, writes
+#               latest.json, and creates the draft release with everything
+#               in one go
 #
 # The release stays a draft, invisible to users and to the updater, until it
-# is published by hand.
+# is published by hand. A failed platform can be re-run on its own ("Re-run
+# failed jobs"); publish then runs with the files of all six.
+#
+# Third-party actions are pinned to a full commit, so a moved tag can never
+# change what runs with the signing key. The comment names the version.
 on:
   push:
     tags:
@@ -22,10 +32,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 # One release run per tag at a time; a second push of the same tag waits
-# rather than racing the first for the same draft.
+# rather than racing the first.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
@@ -34,20 +44,33 @@ jobs:
   verify:
     name: Check the release before building
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
 
       - name: Versions, changelog, in-app notes, no temporary code
+        id: check
         run: |
           set -euo pipefail
+          version="$(jq -r .version src-tauri/tauri.conf.json)"
           if [ "${{ github.ref_type }}" = "tag" ]; then
             tag="${{ github.ref_name }}"
           else
-            tag="v$(jq -r .version src-tauri/tauri.conf.json)"
+            tag="v${version}"
           fi
           python3 .github/scripts/check_release.py --tag "$tag"
+          {
+            echo "tag=${tag}"
+            echo "version=${version}"
+          } >> "$GITHUB_OUTPUT"
 
       # A release is only ever cut from work that is on main, so it is the
       # code CI checked and the code people can read.
@@ -61,145 +84,90 @@ jobs:
           fi
           echo "${GITHUB_SHA} is on main."
 
-  # Made once, before any build starts. If each parallel build looked for the
-  # draft and created it when missing, two could do so at the same moment and
-  # leave two drafts with half the installers each.
-  release:
-    name: Create the draft release
-    needs: verify
-    runs-on: ubuntu-22.04
-    outputs:
-      id: ${{ steps.draft.outputs.id }}
-      tag: ${{ steps.draft.outputs.tag }}
-      version: ${{ steps.draft.outputs.version }}
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      GH_REPO: ${{ github.repository }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - id: draft
-        env:
-          BODY: |
-            Download the installer for your platform below.
-
-            | Platform | File |
-            | -------- | ---- |
-            | Windows | `x64-setup.exe` — the standard installer, `.msi` for managed deployments. `arm64-setup.exe` for Windows on ARM. |
-            | macOS | `aarch64.dmg` for Apple silicon (M-series), `x64.dmg` for Intel. |
-            | Linux | `.AppImage` runs anywhere; `.deb` for Debian and Ubuntu, `.rpm` for Fedora. `amd64`/`x86_64` for PCs, `aarch64`/`arm64` for ARM. |
-
-            GitEasy needs Git installed to do anything, and the GitHub CLI for the GitHub screens.
-
-            **macOS:** the app is not notarised yet, so the first launch needs
-            right-click → Open rather than a double-click.
-
-            <!-- Do not delete `latest.json` from this release. It is how every
-                 installed copy of GitEasy finds this version; the macOS
-                 update bundles it points to live on the `updates`
-                 pre-release. Removing either silently breaks updating. -->
+      # A published release is never rebuilt over: its installers are what
+      # people already have.
+      - name: Not already released
         run: |
           set -euo pipefail
-          version="$(jq -r .version src-tauri/tauri.conf.json)"
-          if [ "${{ github.ref_type }}" = "tag" ]; then
-            tag="${{ github.ref_name }}"
-          else
-            tag="v${version}"
-          fi
-          # A tag that disagrees with the app's own version would publish
-          # installers whose updater checks against the wrong number.
-          if [ "$tag" != "v${version}" ]; then
-            echo "::error::Tag $tag does not match the app version $version in tauri.conf.json"
+          tag="${{ steps.check.outputs.tag }}"
+          published="$(gh api "repos/${GH_REPO}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${tag}\" and .draft == false) | .id")"
+          if [ -n "$published" ]; then
+            echo "::error::${tag} is already published."
             exit 1
           fi
-
-          # A re-run picks up the draft it made before; a published release is
-          # never touched.
-          existing="$(gh api "repos/${GH_REPO}/releases?per_page=100" \
-            --jq ".[] | select(.tag_name == \"${tag}\") | \"\(.id) \(.draft)\"" | head -n 1)"
-          if [ -n "$existing" ]; then
-            id="${existing% *}"
-            if [ "${existing#* }" != "true" ]; then
-              echo "::error::${tag} is already published"
-              exit 1
-            fi
-            echo "Using the existing draft ${id}"
-          else
-            id="$(gh api -X POST "repos/${GH_REPO}/releases" \
-              -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
-              -f name="GitEasy ${version}" -f body="$BODY" \
-              -F draft=true -F prerelease=false --jq .id)"
-            echo "Created draft ${id}"
-          fi
-
-          {
-            echo "id=${id}"
-            echo "tag=${tag}"
-            echo "version=${version}"
-          } >> "$GITHUB_OUTPUT"
+          echo "${tag} is not published yet."
 
   build:
-    needs: release
+    needs: verify
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.platform }}
+    # A cold Rust build is the slowest step; no platform has taken over 35
+    # minutes. A build stuck far past that is stopped rather than left running.
+    timeout-minutes: 90
+
     strategy:
-      # One platform failing should not discard the installers the others
-      # already produced.
+      # Every platform finishes even if one fails, so only the failed one
+      # needs re-running.
       fail-fast: false
 
-      # All at once. None of them writes latest.json (the `finish` job does,
-      # once), so there is no shared file for them to race on.
+      # All at once: they share nothing while building.
       #
-      # `test`: the unit tests run before building wherever the runner can
-      # run that platform's code. Windows ARM is cross-compiled, so its code
-      # is compiled (by the build) but cannot run.
+      # Both Macs are Intel runners. GitHub's Apple silicon runners
+      # (macos-latest, macos-15 and macos-14 draw on one pool) have often
+      # never started a job since November 2026; on 2026-12-23 a release's
+      # Apple silicon build waited over two hours. The Intel pool starts
+      # within seconds. The Apple silicon app is built for arm64 with Apple's
+      # own toolchain (`--target aarch64-apple-darwin`), so it is the same
+      # native M-series app; which engine it bundles is chosen by that target,
+      # not by the machine. Its unit tests cannot run on Intel; they run on a
+      # real Apple silicon Mac in CI, and Intel macOS's run here.
       #
-      # The two Macs come from different pools, so one busy pool cannot hold
-      # up both: Apple silicon on macos-15 (the default macos-latest pool is
-      # the busiest), Intel on a real Intel Mac.
+      # `test`: the unit tests run before building wherever the runner can run
+      # that platform's code. Windows ARM is cross-compiled too.
       matrix:
         include:
-          - platform: macos-15
+          - name: macOS (Apple silicon)
+            platform: macos-26-intel
             target: aarch64-apple-darwin
-            name: macOS (Apple silicon)
-            test: true
-          - platform: macos-26-intel
+            arch: aarch64
+            test: false
+          - name: macOS (Intel)
+            platform: macos-26-intel
             target: x86_64-apple-darwin
-            name: macOS (Intel)
+            arch: x64
             test: true
-          - platform: ubuntu-22.04
+          - name: Linux
+            platform: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
-            name: Linux
             test: true
-          # Built on GitHub's own ARM runner, so the AppImage tools and the
-          # system libraries are native arm64 rather than cross-compiled.
-          - platform: ubuntu-22.04-arm
+          # GitHub's own ARM runner, so the AppImage tools and the system
+          # libraries are native arm64 rather than cross-compiled.
+          - name: Linux (ARM)
+            platform: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-            name: Linux (ARM)
             test: true
-          - platform: windows-latest
+          - name: Windows
+            platform: windows-latest
             target: x86_64-pc-windows-msvc
-            name: Windows
             test: true
           # Cross-compiled on the x64 runner, the way Tauri documents it: the
           # runner has the MSVC ARM64 build tools. NSIS only, because the WiX
           # toolset behind .msi cannot produce ARM64 installers.
-          - platform: windows-latest
+          - name: Windows (ARM)
+            platform: windows-latest
             target: aarch64-pc-windows-msvc
-            name: Windows (ARM)
             test: false
             bundles: --bundles nsis
 
-    name: ${{ matrix.name }}
-    runs-on: ${{ matrix.platform }}
-
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # Tauri's Linux dependencies. WebKitGTK is the webview; the rest are what
-      # the AppImage and .deb bundlers need. Ubuntu 22.04 is used rather than
-      # 24.04 because it links against an older glibc, so the binary runs on
-      # more distributions. xdg-utils is named explicitly: the AppImage bundles
-      # /usr/bin/xdg-open (to open links in the browser), and the ARM runner,
-      # unlike the x64 one, does not come with it.
+      # the AppImage and .deb bundlers need. Ubuntu 22.04 rather than 24.04
+      # because it links against an older glibc, so the binary runs on more
+      # distributions. xdg-utils is named explicitly: the AppImage bundles
+      # /usr/bin/xdg-open, and the ARM runner does not come with it.
       - name: Install Linux dependencies
         if: startsWith(matrix.platform, 'ubuntu-')
         run: |
@@ -217,18 +185,19 @@ jobs:
             libayatana-appindicator3-dev \
             xdg-utils
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
 
       # Rust builds are slow from cold; this makes repeat releases minutes
       # rather than tens of minutes.
-      - uses: swatinem/rust-cache@v2
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
           key: ${{ matrix.target }}
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
@@ -240,8 +209,8 @@ jobs:
         run: npm run typecheck
 
       # The Rust code embeds the built frontend, so it is built before the
-      # tests. `--locked`: the release uses exactly the dependency versions
-      # in Cargo.lock, the ones CI tested.
+      # tests. `--locked`: exactly the dependency versions in Cargo.lock, the
+      # ones CI tested.
       - name: Build the frontend
         if: matrix.test
         run: npm run build
@@ -251,75 +220,165 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib --locked --target ${{ matrix.target }}
 
-      - name: Build and upload installers
-        uses: tauri-apps/tauri-action@v0
+      # Nothing from an earlier build in the cache can be mistaken for this
+      # one's output.
+      - name: Clear old installers
+        shell: bash
+        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+
+      # Builds and signs only: with no release named, tauri-action uploads
+      # nothing.
+      - name: Build and sign the installers
+        uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Signs the update bundles. The private key lives only in repository
-          # secrets — an unsigned build cannot install itself over anybody's
+          # secrets; an unsigned build cannot install itself over anybody's
           # copy, which is the whole point of the scheme.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           args: --target ${{ matrix.target }} ${{ matrix.bundles }}
-          releaseId: ${{ needs.release.outputs.id }}
-          # Each build uploads its installers and a .sig beside every updater
-          # artefact; `finish` turns the signatures into latest.json.
-          includeUpdaterJson: false
 
-  # latest.json must stay on this release: every installed copy looks for it
-  # at releases/latest/download/latest.json, and that address is built into
-  # the app. Everything else people do not install (the macOS .app.tar.gz
-  # update bundles, the .sig files) leaves the page: the bundles move to the
-  # standing `updates` pre-release, the signatures live on inside latest.json.
-  finish:
-    name: Write latest.json and keep only installers
-    needs: [release, build]
+      # Into one folder, under the names they are published with. Both Macs
+      # make `GitEasy.app.tar.gz`, so the update bundle is named by its
+      # architecture. Then the folder must hold exactly this platform's files.
+      - name: Collect and check this platform's files
+        shell: bash
+        run: |
+          set -euo pipefail
+          bundle="src-tauri/target/${{ matrix.target }}/release/bundle"
+          mkdir -p out
+          find "$bundle" -maxdepth 2 -type f \( \
+            -name '*-setup.exe' -o -name '*-setup.exe.sig' -o \
+            -name '*.msi' -o -name '*.msi.sig' -o \
+            -name '*.dmg' -o \
+            -name '*.app.tar.gz' -o -name '*.app.tar.gz.sig' -o \
+            -name '*.AppImage' -o -name '*.AppImage.sig' -o \
+            -name '*.deb' -o -name '*.deb.sig' -o \
+            -name '*.rpm' -o -name '*.rpm.sig' \) -exec cp {} out/ \;
+          if [ -n "${{ matrix.arch }}" ]; then
+            for f in out/GitEasy.app.tar.gz out/GitEasy.app.tar.gz.sig; do
+              if [ -f "$f" ]; then mv "$f" "${f/GitEasy.app/GitEasy_${{ matrix.arch }}.app}"; fi
+            done
+          fi
+          ls -l out
+          # Windows runners name it `python`; the others `python3`.
+          if [ "$RUNNER_OS" = "Windows" ]; then python=python; else python=python3; fi
+          "$python" .github/scripts/check_release.py --bundle out \
+            --platform "${{ matrix.name }}" --version "${{ needs.verify.outputs.version }}"
+
+      - name: Keep the files for publishing
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: bundle-${{ matrix.target }}
+          path: out/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish the draft release
+    needs: [verify, build]
     runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    # The only job that can write to the repository, and the only one that
+    # can sign attestations.
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
-      RELEASE_ID: ${{ needs.release.outputs.id }}
-      TAG: ${{ needs.release.outputs.tag }}
-      VERSION: ${{ needs.release.outputs.version }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Write latest.json and tidy the release
+      - name: Gather every platform's files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: bundle-*
+          path: dist
+          merge-multiple: true
+
+      - name: All 24 files from all six platforms, and nothing else
         run: |
           set -euo pipefail
-          api="https://api.github.com/repos/${GH_REPO}"
+          ls -l dist
+          python3 .github/scripts/check_release.py --files dist --version "$VERSION"
+
+      # What people download, with a checksum each, so a download can be
+      # checked by hand: `sha256sum -c SHA256SUMS`.
+      - name: Write SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -- *.exe *.msi *.dmg *.AppImage *.deb *.rpm > ../SHA256SUMS
+          cat ../SHA256SUMS
+
+      # A signed record, kept by GitHub, that each file was built by this
+      # workflow from this commit: `gh attestation verify <file> -R <repo>`.
+      - name: Attest where every file was built
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            dist/*.exe
+            dist/*.msi
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.rpm
+            dist/*.app.tar.gz
+
+      - name: Write latest.json and publish the draft
+        env:
+          BODY: |
+            Download the installer for your platform below.
+
+            | Platform | File |
+            | -------- | ---- |
+            | Windows | `x64-setup.exe` — the standard installer, `.msi` for managed deployments. `arm64-setup.exe` for Windows on ARM. |
+            | macOS | `aarch64.dmg` for Apple silicon (M-series), `x64.dmg` for Intel. |
+            | Linux | `.AppImage` runs anywhere; `.deb` for Debian and Ubuntu, `.rpm` for Fedora. `amd64`/`x86_64` for PCs, `aarch64`/`arm64` for ARM. |
+
+            GitEasy needs Git installed to do anything, and the GitHub CLI for the GitHub screens.
+
+            **macOS:** the app is not notarised yet, so the first launch needs
+            right-click → Open rather than a double-click.
+
+            **Checking a download:** `SHA256SUMS` lists every installer's
+            checksum, and each one carries a GitHub build attestation:
+            `gh attestation verify <file> -R daxpatel235/GitEasy`.
+
+            <!-- Do not delete `latest.json` from this release. It is how every
+                 installed copy of GitEasy finds this version; the macOS
+                 update bundles it points to live on the `updates`
+                 pre-release. Removing either silently breaks updating. -->
+        run: |
+          set -euo pipefail
           work="$(mktemp -d)"
+          installers="$(cd dist && ls -- *.exe *.msi *.dmg *.AppImage *.deb *.rpm)"
 
-          fetch_asset() {  # asset id, destination
-            curl -sfL -H "Authorization: Bearer ${GH_TOKEN}" \
-              -H "Accept: application/octet-stream" \
-              "${api}/releases/assets/$1" -o "$2"
-          }
-          asset_id() {  # asset name
-            jq -r --arg n "$1" '.assets[] | select(.name == $n) | .id' "$work/release.json"
-          }
+          # The release notes: the download table, then this version's
+          # changelog entry.
+          {
+            printf '%s\n' "$BODY"
+            echo
+            echo "## What's new in ${VERSION}"
+            awk -v v="$VERSION" 'index($0, "## " v " ") == 1 { on = 1; next } on && /^---/ { exit } on' CHANGELOG.md
+          } > "$work/notes.md"
 
-          gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" > "$work/release.json"
-          echo "On the release:"; jq -r '.assets[].name' "$work/release.json"
-
-          # Every installer for every platform, or nothing is finished.
-          python3 .github/scripts/check_release.py --assets "$work/release.json" --version "$VERSION"
-
-          mkdir "$work/sigs"
-          jq -r '.assets[] | select(.name | endswith(".sig")) | "\(.id) \(.name)"' "$work/release.json" |
-            while read -r id name; do
-              fetch_asset "$id" "$work/sigs/$name"
-            done
-
-          # Fails, and stops here, if any platform has no signed update.
+          # latest.json, from the signatures in dist. Fails, and stops here,
+          # if any platform has no signed update.
+          jq -n --rawfile body "$work/notes.md" \
+            '{body: $body, assets: [$ARGS.positional[] | {name: .}]}' \
+            --args $(ls dist) > "$work/release.json"
           python3 .github/scripts/latest_json.py \
-            --release "$work/release.json" --sigs "$work/sigs" \
+            --release "$work/release.json" --sigs dist \
             --repo "$GH_REPO" --tag "$TAG" --version "$VERSION" --out "$work/out"
 
-          # The standing pre-release that holds every version's macOS update
-          # bundles. A pre-release is never "latest", so it cannot hide
-          # latest.json.
+          # The macOS update bundles go to the standing `updates` pre-release
+          # (a pre-release is never "latest", so it cannot hide latest.json).
           if ! gh release view updates > /dev/null 2>&1; then
             gh release create updates --prerelease --target main \
               --title "Update files (not for download)" \
@@ -327,32 +386,43 @@ jobs:
           fi
           while read -r name new; do
             [ -n "$name" ] || continue
-            fetch_asset "$(asset_id "$name")" "$work/$new"
+            cp "dist/$name" "$work/$new"
             gh release upload updates "$work/$new" --clobber
           done < "$work/out/move.txt"
 
-          # Every moved bundle must be downloadable where latest.json now points.
-          # (The installers stay on this release, which is still a draft, so
-          # their addresses only start working once it is published.)
+          # Every moved bundle must be downloadable where latest.json points.
           jq -r '.platforms[].url' "$work/out/latest.json" | grep '/releases/download/updates/' | sort -u |
             while read -r url; do
               curl -sfIL -o /dev/null "$url" || { echo "::error::Not downloadable: $url"; exit 1; }
             done
 
-          old="$(asset_id latest.json)"
-          if [ -n "$old" ]; then
-            gh api -X DELETE "repos/${GH_REPO}/releases/assets/${old}"
-          fi
-          upload="$(jq -r .upload_url "$work/release.json" | sed 's/{.*}//')"
-          curl -sf -X POST -H "Authorization: Bearer ${GH_TOKEN}" \
-            -H "Content-Type: application/json" \
-            --data-binary "@$work/out/latest.json" "${upload}?name=latest.json" > /dev/null
+          # A draft from an earlier, failed attempt is replaced, so the draft
+          # always holds exactly one run's files.
+          old="$(gh api "repos/${GH_REPO}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${TAG}\" and .draft == true) | .id")"
+          for id in $old; do
+            echo "Removing the earlier draft ${id}"
+            gh api -X DELETE "repos/${GH_REPO}/releases/${id}"
+          done
 
-          while read -r name; do
-            [ -n "$name" ] || continue
-            gh api -X DELETE "repos/${GH_REPO}/releases/assets/$(asset_id "$name")"
-          done < "$work/out/delete.txt"
+          # The draft, with every installer, latest.json and SHA256SUMS at once.
+          files=()
+          for name in $installers; do files+=("dist/$name"); done
+          gh release create "$TAG" --draft --verify-tag \
+            --title "GitEasy ${VERSION}" --notes-file "$work/notes.md" \
+            "${files[@]}" "$work/out/latest.json" SHA256SUMS
+
+          # Read back what GitHub holds: every installer, latest.json and
+          # SHA256SUMS, and nothing else.
+          gh api "repos/${GH_REPO}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"${TAG}\")" > "$work/draft.json"
+          python3 .github/scripts/check_release.py --assets "$work/draft.json" --version "$VERSION"
+          printf '%s\nlatest.json\nSHA256SUMS\n' "$installers" | sort > "$work/expected.txt"
+          jq -r '.assets[].name' "$work/draft.json" | sort > "$work/actual.txt"
+          if ! diff -u "$work/expected.txt" "$work/actual.txt"; then
+            echo "::error::The draft does not hold exactly the installers, latest.json and SHA256SUMS."
+            exit 1
+          fi
 
           echo "latest.json:"; jq '.platforms | map_values(.url)' "$work/out/latest.json"
-          echo "Left on the release:"
-          gh api "repos/${GH_REPO}/releases/${RELEASE_ID}" --jq '.assets[].name'
+          echo "Draft: $(jq -r .html_url "$work/draft.json")"
