@@ -12,6 +12,7 @@ import type {
   CommitWarning,
   Comparison,
   Conflict,
+  ConnectResult,
   DescribeEvent,
   DiffHunk,
   DownloadProgress,
@@ -19,6 +20,7 @@ import type {
   GitIdentity,
   LocalAiStatus,
   LocalSave,
+  OriginGuess,
   PushResult,
   RecentRepository,
   Remote,
@@ -29,6 +31,7 @@ import type {
   SyncState,
   Tag,
 } from "@/types/git";
+import type { ContributionPlan, ContributionResult } from "@/types/github";
 
 /**
  * The real implementation, backed by the Git CLI through Tauri.
@@ -113,6 +116,32 @@ export const tauriGitService: GitService = {
 
   async openRepositoryAt(path) {
     return call<Repository>("open_repository", { path });
+  },
+
+  async pickFolder(title) {
+    const selected = await open({ directory: true, multiple: false, title });
+    return typeof selected === "string" ? selected : null;
+  },
+
+  async guessFolderOrigin(path) {
+    return call<OriginGuess[]>("guess_folder_origin", { path });
+  },
+
+  async connectDownloadedFolder(path, project, version) {
+    return call<ConnectResult>("connect_downloaded_folder", { path, project, version });
+  },
+
+  async getContributionPlan(repo) {
+    return call<ContributionPlan>("contribution_plan", { path: repo.path });
+  },
+
+  async sendContribution(repo, branch, title, body) {
+    return call<ContributionResult>("send_contribution", {
+      path: repo.path,
+      branch,
+      title,
+      body,
+    });
   },
 
   async getRecentRepositories() {
