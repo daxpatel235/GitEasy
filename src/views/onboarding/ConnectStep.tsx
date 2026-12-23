@@ -83,10 +83,10 @@ export function ConnectStep({ onSelect, onClone, onCreate, connecting, error }: 
             Not sure which folder?
           </div>
           <p className="mt-2 max-w-[440px] text-[13.5px] leading-relaxed text-muted">
-            Pick the top folder of your project — the one containing your code. If you downloaded
-            it from GitHub, that is the folder it created. If it has a hidden{" "}
+            Pick the top folder of your project — the one containing your code. If it has a hidden{" "}
             <span className="font-mono text-[12.5px] text-content">.git</span> folder inside, it
-            is the right one.
+            is the right one. Downloaded it from GitHub as a ZIP? Pick the unzipped folder, and
+            GitEasy links it back to the project it came from.
           </p>
         </div>
       </Stagger>
